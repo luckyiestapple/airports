@@ -3,28 +3,82 @@
 namespace App\Database\Seeds;
 
 use CodeIgniter\Database\Seeder;
+use RuntimeException;
+use Throwable;
 
 class PilotSeeder extends Seeder
 {
     public function run(): void
+    {
+        $this->db->transBegin();
+
+        try {
+            $this->seedCountries();
+            $rankId = $this->seedRank();
+            $this->seedPilots($rankId);
+
+            if (! $this->db->transStatus()) {
+                throw new RuntimeException('Pilot seed transaction failed.');
+            }
+
+            $this->db->transCommit();
+        } catch (Throwable $exception) {
+            $this->db->transRollback();
+            throw $exception;
+        }
+    }
+
+    private function seedCountries(): void
     {
         $countries = [
             ['country_code' => 'IT', 'country_name' => 'Italy'],
             ['country_code' => 'ID', 'country_name' => 'Indonesia'],
             ['country_code' => 'DE', 'country_name' => 'Germany'],
         ];
-        $this->db->table('countries')->insertBatch($countries);
 
+        foreach ($countries as $country) {
+            $existing = $this->db->table('countries')
+                ->where('country_code', $country['country_code'])
+                ->get()
+                ->getRowArray();
+
+            if ($existing === null) {
+                $this->db->table('countries')->insert($country);
+            } else {
+                $this->db->table('countries')
+                    ->where('id', $existing['id'])
+                    ->update(['country_name' => $country['country_name']]);
+            }
+        }
+    }
+
+    private function seedRank(): int
+    {
+        $rank = $this->db->table('ranks')
+            ->where('rank_name', 'Garuda Supreme')
+            ->get()
+            ->getRowArray();
+
+        if ($rank !== null) {
+            return (int) $rank['id'];
+        }
+
+        $this->db->table('ranks')->insert(['rank_name' => 'Garuda Supreme']);
+
+        return (int) $this->db->insertID();
+    }
+
+    private function seedPilots(int $rankId): void
+    {
         $countryIds = array_column(
-            $this->db->table('countries')->select('id, country_code')->get()->getResultArray(),
+            $this->db->table('countries')
+                ->select('id, country_code')
+                ->whereIn('country_code', ['IT', 'ID', 'DE'])
+                ->get()
+                ->getResultArray(),
             'id',
             'country_code'
         );
-
-        $this->db->table('ranks')->insert([
-            'rank_name' => 'Garuda Supreme',
-        ]);
-        $rankId = (int) $this->db->insertID();
 
         $pilots = [
             ['GVG024', 'Raiii', 'IT', 1096, 961255],
@@ -39,9 +93,8 @@ class PilotSeeder extends Seeder
             ['GVG137', 'Darmawan', 'ID', 673, 293724],
         ];
 
-        $rows = [];
         foreach ($pilots as [$pilotId, $name, $countryCode, $pireps, $minutes]) {
-            $rows[] = [
+            $row = [
                 'pilot_id'       => $pilotId,
                 'name'           => $name,
                 'country_id'     => (int) $countryIds[$countryCode],
@@ -49,8 +102,20 @@ class PilotSeeder extends Seeder
                 'flight_minutes' => $minutes,
                 'rank_id'        => $rankId,
             ];
-        }
 
-        $this->db->table('pilots')->insertBatch($rows);
+            $existing = $this->db->table('pilots')
+                ->select('id')
+                ->where('pilot_id', $pilotId)
+                ->get()
+                ->getRowArray();
+
+            if ($existing === null) {
+                $this->db->table('pilots')->insert($row);
+            } else {
+                $this->db->table('pilots')
+                    ->where('id', $existing['id'])
+                    ->update($row);
+            }
+        }
     }
 }

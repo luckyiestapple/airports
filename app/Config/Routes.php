@@ -11,43 +11,58 @@ use CodeIgniter\Router\RouteCollection;
 // ==============================
 
 // Halaman utama
-$routes->get('/', 'Pilots::index');
+$routes->get('health', static fn () => service('response')->setJSON(['status' => 'ok']));
+$routes->get('api/network/overview', 'NetworkIntegration::overview', ['filter' => 'apiToken']);
+$routes->get('login', 'Auth::index');
+$routes->post('login', 'Auth::login');
+$routes->post('logout', 'Auth::logout', ['filter' => 'operatorAuth']);
+$routes->get('/', 'Home::index', ['filter' => 'operatorAuth']);
 
-// Halaman pilots yang sudah ada
-$routes->get('pilots', 'Pilots::index');
-
-// Test koneksi database
-$routes->get('dbtest', 'Pilots::dbtest');
-
-
-// ==============================
-// API PILOTS
-// ==============================
-
-$routes->resource('api/pilots', [
-    'controller' => 'Api\Pilots',
-    'only'       => ['index', 'show', 'create', 'update', 'delete'],
-    'placeholder' => '[0-9]+',
-]);
+$routes->get('flight-source/live', 'FlightOperations::liveAircraft', ['filter' => 'operatorAuth']);
+$routes->post('aircraft', 'FlightOperations::createAircraft', ['filter' => 'operatorAuth']);
+$routes->post('aircraft/(:num)/update', 'FlightOperations::updateAircraft/$1', ['filter' => 'operatorAuth']);
+$routes->post('aircraft/(:num)/delete', 'FlightOperations::deleteAircraft/$1', ['filter' => 'operatorAuth']);
+$routes->post('schedules', 'FlightOperations::createSchedule', ['filter' => 'operatorAuth']);
+$routes->post('schedules/(:num)/update', 'FlightOperations::updateSchedule/$1', ['filter' => 'operatorAuth']);
+$routes->post('schedules/(:num)/delete', 'FlightOperations::deleteSchedule/$1', ['filter' => 'operatorAuth']);
 
 
-// ==============================
-// API COUNTRIES
-// ==============================
+$routes->group('api', ['filter' => 'apiToken'], static function ($routes): void {
+    $routes->resource('pilots', [
+        'controller'  => 'Api\Pilots',
+        'only'        => ['index', 'show', 'create', 'update', 'delete'],
+        'placeholder' => '[0-9]+',
+    ]);
 
-$routes->resource('api/countries', [
-    'controller' => 'Api\Countries',
-    'only'       => ['index', 'show', 'create', 'update', 'delete'],
-    'placeholder' => '[0-9]+',
-]);
+    $routes->resource('countries', [
+        'controller'  => 'Api\Countries',
+        'only'        => ['index', 'show', 'create', 'update', 'delete'],
+        'placeholder' => '[0-9]+',
+    ]);
 
+    $routes->resource('ranks', [
+        'controller'  => 'Api\Ranks',
+        'only'        => ['index', 'show', 'create', 'update', 'delete'],
+        'placeholder' => '[0-9]+',
+    ]);
+});
 
-// ==============================
-// API RANKS
-// ==============================
+$routes->group('api', ['filter' => 'apiKey'], static function ($routes): void {
+    $routes->resource('places', [
+        'controller'  => 'Api\Places',
+        'only'        => ['index', 'show', 'create', 'update', 'delete'],
+        'placeholder' => '[0-9]+',
+    ]);
 
-$routes->resource('api/ranks', [
-    'controller' => 'Api\Ranks',
-    'only'       => ['index', 'show', 'create', 'update', 'delete'],
-    'placeholder' => '[0-9]+',
-]);
+    $routes->resource('users', [
+        'controller'  => 'Api\Users',
+        'only'        => ['index', 'show', 'create', 'update', 'delete'],
+        'placeholder' => '[0-9]+',
+    ]);
+
+    $routes->resource('ratings', [
+        'controller'  => 'Api\Ratings',
+        'only'        => ['index', 'show', 'create', 'update', 'delete'],
+        'placeholder' => '[0-9]+',
+    ]);
+});

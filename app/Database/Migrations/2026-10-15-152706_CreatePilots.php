@@ -57,12 +57,14 @@ class CreatePilots extends Migration
                 'null'       => false,
             ],
             'pirep_filed' => [
-                'type' => 'INT',
-                'null' => false,
+                'type'       => 'INT',
+                'null'       => false,
+                'default'    => 0,
             ],
             'flight_minutes' => [
-                'type' => 'INT',
-                'null' => false,
+                'type'       => 'INT',
+                'null'       => false,
+                'default'    => 0,
             ],
             'rank_id' => [
                 'type' => 'INT',

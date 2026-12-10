@@ -25,6 +25,15 @@
 # app_baseURL = ''
 # app.forceGlobalSecureRequests = false
 # app.CSPEnabled = false
+# APP_ADMIN_PASSWORD = set-a-private-password-at-least-16-characters
+# app base URL and cross-service URLs
+# app.baseURL = https://gsg.example.com/
+# APPS_PILOTS_URL = https://pilots.example.com/
+# APPS_WISATA_URL = https://wisata.example.com/
+# PILOTS_API_URL = https://pilots.example.com
+# WISATA_API_URL = https://wisata.example.com
+# PILOTS_API_TOKEN = copy-the-pilot-api-bearer-secret
+# WISATA_API_KEY = copy-the-wisata-api-key
 
 #--------------------------------------------------------------------
 # DATABASE
@@ -37,6 +46,14 @@
 # database.default.DBDriver = MySQLi
 # database.default.DBPrefix =
 # database.default.port = 3306
+
+# Railway database variables may be provided as DATABASE_URL, PGHOST/PGPORT/
+# PGDATABASE/PGUSER/PGPASSWORD, or MYSQLHOST/MYSQLPORT/MYSQLDATABASE/
+# MYSQLUSER/MYSQLPASSWORD. Pilot endpoints use a Bearer token; Wisata endpoints
+# use X-API-Key. Configure both secrets with at least 32 random characters.
+# API_ACCESS_TOKEN =
+# API_BEARER_TOKEN =
+# API_KEY =
 
 # If you use MySQLi as tests, first update the values of Config\Database::$tests.
 # database.tests.hostname = localhost

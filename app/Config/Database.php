@@ -202,6 +202,75 @@ class Database extends Config
         // we don't overwrite live data on accident.
         if (ENVIRONMENT === 'testing') {
             $this->defaultGroup = 'tests';
+            return;
         }
+
+        $databaseUrl = $this->environmentValue('DATABASE_URL');
+
+        if ($databaseUrl !== '') {
+            $this->configureFromDatabaseUrl($databaseUrl);
+            return;
+        }
+
+        $pgHost = $this->environmentValue('PGHOST');
+
+        if ($pgHost !== '') {
+            $this->default['DBDriver'] = 'Postgre';
+            $this->default['hostname'] = $pgHost;
+            $this->default['database'] = $this->environmentValue('PGDATABASE');
+            $this->default['username'] = $this->environmentValue('PGUSER');
+            $this->default['password'] = $this->environmentValue('PGPASSWORD');
+            $this->default['port'] = (int) ($this->environmentValue('PGPORT') ?: 5432);
+            $this->default['schema'] = $this->environmentValue('PGSCHEMA') ?: 'public';
+            $this->default['charset'] = 'utf8';
+            return;
+        }
+
+        $mysqlHost = $this->environmentValue('MYSQLHOST');
+
+        if ($mysqlHost !== '') {
+            $this->default['DBDriver'] = 'MySQLi';
+            $this->default['hostname'] = $mysqlHost;
+            $this->default['database'] = $this->environmentValue('MYSQLDATABASE');
+            $this->default['username'] = $this->environmentValue('MYSQLUSER');
+            $this->default['password'] = $this->environmentValue('MYSQLPASSWORD');
+            $this->default['port'] = (int) ($this->environmentValue('MYSQLPORT') ?: 3306);
+        }
+    }
+
+    private function configureFromDatabaseUrl(string $databaseUrl): void
+    {
+        $parts = parse_url($databaseUrl);
+
+        if (! is_array($parts) || empty($parts['host']) || empty($parts['path'])) {
+            throw new \RuntimeException('DATABASE_URL is not a valid database URL.');
+        }
+
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+
+        if (in_array($scheme, ['postgres', 'postgresql'], true)) {
+            $this->default['DBDriver'] = 'Postgre';
+            $this->default['charset'] = 'utf8';
+            $this->default['schema'] = 'public';
+            $defaultPort = 5432;
+        } elseif (in_array($scheme, ['mysql', 'mysqli'], true)) {
+            $this->default['DBDriver'] = 'MySQLi';
+            $defaultPort = 3306;
+        } else {
+            throw new \RuntimeException('DATABASE_URL must use PostgreSQL or MySQL.');
+        }
+
+        $this->default['hostname'] = $parts['host'];
+        $this->default['database'] = rawurldecode(ltrim($parts['path'], '/'));
+        $this->default['username'] = rawurldecode((string) ($parts['user'] ?? ''));
+        $this->default['password'] = rawurldecode((string) ($parts['pass'] ?? ''));
+        $this->default['port'] = (int) ($parts['port'] ?? $defaultPort);
+    }
+
+    private function environmentValue(string $key): string
+    {
+        $value = $_ENV[$key] ?? $_SERVER[$key] ?? getenv($key);
+
+        return is_string($value) ? $value : '';
     }
 }

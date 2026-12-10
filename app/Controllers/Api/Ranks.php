@@ -116,7 +116,11 @@ class Ranks extends ResourceController
         }
 
         // ID dibuat otomatis oleh database.
-        $rankName = trim((string) ($input['rank_name'] ?? ''));
+        if (! is_string($input['rank_name'] ?? null)) {
+            return $this->fail('rank_name harus berupa teks.', 400);
+        }
+
+        $rankName = trim($input['rank_name']);
 
         if ($rankName === '') {
             return $this->fail(
@@ -181,7 +185,11 @@ class Ranks extends ResourceController
             );
         }
 
-        $rankName = trim((string) ($input['rank_name'] ?? ''));
+        if (! is_string($input['rank_name'] ?? null)) {
+            return $this->fail('rank_name harus berupa teks.', 400);
+        }
+
+        $rankName = trim($input['rank_name']);
 
         if ($rankName === '') {
             return $this->fail(

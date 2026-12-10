@@ -136,6 +136,8 @@ class Countries extends ResourceController
         if (
             ! isset($input['country_code']) ||
             ! isset($input['country_name']) ||
+            ! is_string($input['country_code']) ||
+            ! is_string($input['country_name']) ||
             trim((string) $input['country_code']) === '' ||
             trim((string) $input['country_name']) === ''
         ) {
@@ -236,7 +238,11 @@ class Countries extends ResourceController
             );
         }
 
-        if (isset($input['country_name'])) {
+        if (array_key_exists('country_name', $input)) {
+            if (! is_string($input['country_name'])) {
+                return $this->fail('country_name harus berupa teks.', 400);
+            }
+
             $input['country_name'] = trim(
                 (string) $input['country_name']
             );

@@ -60,9 +60,23 @@ class Pilots extends ResourceController
     ): ?string {
         if (
             $creating &&
+            ! is_string($input['pilot_id'] ?? null)
+        ) {
+            return 'pilot_id harus berupa teks.';
+        }
+
+        if (
+            $creating &&
             empty(trim((string) ($input['pilot_id'] ?? '')))
         ) {
             return 'pilot_id wajib diisi.';
+        }
+
+        if (
+            $creating &&
+            ! is_string($input['name'] ?? null)
+        ) {
+            return 'name harus berupa teks.';
         }
 
         if (
@@ -98,12 +112,20 @@ class Pilots extends ResourceController
             }
         }
 
-        if (isset($input['pilot_id']) &&
+        if (array_key_exists('pilot_id', $input) && ! is_string($input['pilot_id'])) {
+            return 'pilot_id harus berupa teks.';
+        }
+
+        if (array_key_exists('name', $input) && ! is_string($input['name'])) {
+            return 'name harus berupa teks.';
+        }
+
+        if (array_key_exists('pilot_id', $input) &&
             strlen(trim((string) $input['pilot_id'])) > 10) {
             return 'pilot_id maksimal 10 karakter.';
         }
 
-        if (isset($input['name']) &&
+        if (array_key_exists('name', $input) &&
             trim((string) $input['name']) === '') {
             return 'name tidak boleh kosong.';
         }
@@ -209,6 +231,8 @@ class Pilots extends ResourceController
         $input['name'] = trim((string) $input['name']);
         $input['country_id'] = (int) $input['country_id'];
         $input['rank_id'] = (int) $input['rank_id'];
+        $input['pirep_filed'] = (int) ($input['pirep_filed'] ?? 0);
+        $input['flight_minutes'] = (int) ($input['flight_minutes'] ?? 0);
 
         try {
             if (! $this->model->insert($input)) {
