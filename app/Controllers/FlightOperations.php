@@ -10,7 +10,7 @@ class FlightOperations extends BaseController
     public function liveAircraft()
     {
         $cache = service('cache');
-        $cacheKey = 'gsg_live_aircraft_v3';
+        $cacheKey = 'gsg_live_aircraft_v4';
         $cached = $cache->get($cacheKey);
 
         if (
@@ -88,62 +88,98 @@ class FlightOperations extends BaseController
     {
         $regions = [
             ['latitude' => 3.6, 'longitude' => 98.7],
+            ['latitude' => -2.99, 'longitude' => 104.76],
             ['latitude' => -6.2, 'longitude' => 106.8],
+            ['latitude' => -7.25, 'longitude' => 112.75],
+            ['latitude' => -1.27, 'longitude' => 116.83],
             ['latitude' => -5.1, 'longitude' => 119.4],
+            ['latitude' => 1.47, 'longitude' => 124.84],
             ['latitude' => -2.5, 'longitude' => 140.7],
         ];
-        try {
-            $client = service('curlrequest', [
-                'connect_timeout' => 2,
-                'timeout'         => 3,
-                'force_ip_resolve' => 'v4',
-                'headers'         => [
-                    'Accept'     => 'application/json',
-                    'User-Agent' => 'GSGFlightDesk/1.0',
-                ],
-            ]);
-        } catch (\Throwable $e) {
-            return [
-                'success'     => false,
-                'aircraft'    => [],
-                'diagnostics' => [$this->diagnoseLiveSourceFailure($e)],
-            ];
-        }
+
+        $multiHandle = curl_multi_init();
         $aircraft = [];
         $successfulRegions = 0;
         $diagnostics = [];
+        $handles = [];
 
-        foreach ($regions as $region) {
-            $url = sprintf(
-                'https://api.adsb.lol/v2/point/%s/%s/250',
-                $region['latitude'],
-                $region['longitude']
-            );
-
-            try {
-                $response = $client->get($url);
-                $payload = json_decode($response->getBody(), true, 512, JSON_THROW_ON_ERROR);
-
-                if (! is_array($payload) || ! is_array($payload['ac'] ?? null)) {
-                    throw new \UnexpectedValueException('ADSB.lol returned an invalid aircraft response.');
+        try {
+            foreach ($regions as $region) {
+                $url = sprintf(
+                    'https://api.adsb.lol/v2/point/%s/%s/250',
+                    $region['latitude'],
+                    $region['longitude']
+                );
+                $handle = curl_init($url);
+                if ($handle === false) {
+                    throw new \RuntimeException('Unable to initialize ADSB.lol request.');
                 }
-
-                $successfulRegions++;
-
-                foreach ($payload['ac'] as $record) {
-                    if (! is_array($record)) {
-                        continue;
-                    }
-
-                    $normalized = $this->normalizeAdsbLolAircraft($record);
-                    if ($normalized !== null) {
-                        $aircraft[$normalized['icao24']] ??= $normalized;
-                    }
-                }
-            } catch (\Throwable $e) {
-                $diagnostics[] = $this->diagnoseLiveSourceFailure($e);
-                break;
+                curl_setopt_array($handle, [
+                    CURLOPT_RETURNTRANSFER => true,
+                    CURLOPT_CONNECTTIMEOUT => 2,
+                    CURLOPT_TIMEOUT        => 4,
+                    CURLOPT_IPRESOLVE      => CURL_IPRESOLVE_V4,
+                    CURLOPT_HTTPHEADER     => [
+                        'Accept: application/json',
+                        'User-Agent: GSGFlightDesk/1.0',
+                    ],
+                ]);
+                curl_multi_add_handle($multiHandle, $handle);
+                $handles[] = $handle;
             }
+
+            do {
+                $multiStatus = curl_multi_exec($multiHandle, $running);
+                if ($multiStatus !== CURLM_OK) {
+                    throw new \RuntimeException('ADSB.lol multi-request failed: ' . curl_multi_strerror($multiStatus));
+                }
+                if ($running > 0 && curl_multi_select($multiHandle, 1.0) === -1) {
+                    usleep(100000);
+                }
+            } while ($running > 0);
+
+            foreach ($handles as $handle) {
+                try {
+                    $body = curl_multi_getcontent($handle);
+                    $curlCode = curl_errno($handle);
+                    $curlError = curl_error($handle);
+                    if ($curlCode !== 0) {
+                        throw new \RuntimeException($curlCode . ': ' . $curlError);
+                    }
+
+                    $upstreamStatus = (int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
+                    if ($upstreamStatus >= 400) {
+                        throw new \RuntimeException('Upstream HTTP ' . $upstreamStatus);
+                    }
+
+                    $payload = json_decode((string) $body, true, 512, JSON_THROW_ON_ERROR);
+                    if (! is_array($payload) || ! is_array($payload['ac'] ?? null)) {
+                        throw new \UnexpectedValueException('ADSB.lol returned an invalid aircraft response.');
+                    }
+
+                    $successfulRegions++;
+                    foreach ($payload['ac'] as $record) {
+                        if (! is_array($record)) {
+                            continue;
+                        }
+
+                        $normalized = $this->normalizeAdsbLolAircraft($record);
+                        if ($normalized !== null) {
+                            $aircraft[$normalized['icao24']] ??= $normalized;
+                        }
+                    }
+                } catch (\Throwable $e) {
+                    $diagnostics[] = $this->diagnoseLiveSourceFailure($e);
+                }
+            }
+        } catch (\Throwable $e) {
+            $diagnostics[] = $this->diagnoseLiveSourceFailure($e);
+        } finally {
+            foreach ($handles as $handle) {
+                curl_multi_remove_handle($multiHandle, $handle);
+                curl_close($handle);
+            }
+            curl_multi_close($multiHandle);
         }
 
         return [

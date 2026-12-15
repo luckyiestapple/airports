@@ -223,7 +223,7 @@
             <button class="action-button primary" id="load-live" type="button">Cari pesawat live</button>
         </div>
         <div class="live-panel" id="live-panel" hidden>
-            <div class="live-panel-head"><div><h3>Lalu lintas udara di titik pantau Indonesia</h3><p>Empat area pantau · radius maksimal 250 NM per area · cache 15 menit.</p></div></div>
+            <div class="live-panel-head"><div><h3>Lalu lintas udara di titik pantau Indonesia</h3><p>Delapan area pantau · radius maksimal 250 NM per area · cache 15 menit.</p></div></div>
             <p id="live-status" aria-live="polite"></p>
             <div id="live-results" class="live-grid"></div>
         </div>
