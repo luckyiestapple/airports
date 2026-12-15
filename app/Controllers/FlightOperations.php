@@ -36,7 +36,10 @@ class FlightOperations extends BaseController
                 ],
             ]);
             $payload = json_decode($response->getBody(), true, 512, JSON_THROW_ON_ERROR);
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
+            $error = substr(str_replace(["\r", "\n"], ' ', $e->getMessage()), 0, 500);
+            log_message('error', 'OpenSky live aircraft request failed (' . get_class($e) . '): ' . $error);
+
             return $this->response
                 ->setStatusCode(502)
                 ->setJSON(['message' => 'Data OpenSky sedang tidak tersedia. Coba lagi beberapa saat.']);
