@@ -184,11 +184,12 @@ class FlightOperations extends BaseController
         if (preg_match('/^@+$/', $callsign) === 1) {
             $callsign = '';
         }
+        $registration = is_string($record['r'] ?? null) ? strtoupper(trim($record['r'])) : '';
 
         return [
             'icao24'         => $icao24,
             'callsign'       => $callsign,
-            'origin_country' => '',
+            'origin_country' => $this->countryFromRegistration($registration),
             'longitude'      => $longitude,
             'latitude'       => $latitude,
             'altitude_m'     => $altitudeFeet === null || $onGround ? null : $altitudeFeet * 0.3048,
@@ -197,6 +198,54 @@ class FlightOperations extends BaseController
             'category'       => null,
             'source_url'     => 'https://api.adsb.lol/v2/hex/' . $icao24,
         ];
+    }
+
+    private function countryFromRegistration(string $registration): string
+    {
+        $registrationPrefixes = [
+            'A7-' => 'Qatar',
+            'A6-' => 'United Arab Emirates',
+            'HZ-' => 'Saudi Arabia',
+            '9M-' => 'Malaysia',
+            '9V-' => 'Singapore',
+            'PK-' => 'Indonesia',
+            'HS-' => 'Thailand',
+            'RP-' => 'Philippines',
+            'VN-' => 'Vietnam',
+            'B-'  => 'China',
+            'JA'  => 'Japan',
+            'HL'  => 'South Korea',
+            'VH-' => 'Australia',
+            'VT-' => 'India',
+            '4R-' => 'Sri Lanka',
+            '9N-' => 'Nepal',
+            'AP-' => 'Pakistan',
+            'G-'  => 'United Kingdom',
+            'F-'  => 'France',
+            'D-'  => 'Germany',
+            'I-'  => 'Italy',
+            'EC-' => 'Spain',
+            'PH-' => 'Netherlands',
+            'SE-' => 'Sweden',
+            'LN-' => 'Norway',
+            'OH-' => 'Finland',
+            'EI-' => 'Ireland',
+            'C-'  => 'Canada',
+            'XA-' => 'Mexico',
+            'XB-' => 'Mexico',
+            'XC-' => 'Mexico',
+            'PR-' => 'Brazil',
+            'LV-' => 'Argentina',
+            'N'   => 'United States',
+        ];
+
+        foreach ($registrationPrefixes as $prefix => $country) {
+            if (str_starts_with($registration, $prefix)) {
+                return $country;
+            }
+        }
+
+        return '';
     }
 
     private function normalizeOpenSkyAircraft(array $payload): array
