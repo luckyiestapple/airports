@@ -1,6 +1,6 @@
 FROM php:8.2-fpm-alpine AS build
 
-RUN apk add --no-cache icu-libs libcurl libpq libzip oniguruma \
+RUN apk add --no-cache icu-libs libcurl libpq libzip oniguruma unzip \
     && apk add --no-cache --virtual .build-deps \
         $PHPIZE_DEPS \
         curl-dev \
