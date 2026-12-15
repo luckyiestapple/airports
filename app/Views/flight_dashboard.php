@@ -415,10 +415,20 @@
             }
 
             if (!response.ok) {
-                const diagnosticCode = typeof payload?.diagnostic?.code === 'string' ? payload.diagnostic.code : null;
-                console.error('[flight-source/live] Request failed:', diagnosticCode || response.status);
+                const diagnostic = payload?.diagnostic;
+                const diagnosticCode = typeof diagnostic?.code === 'string' ? diagnostic.code : null;
+                const curlCode = Number.isInteger(diagnostic?.curl_code) ? `cURL ${diagnostic.curl_code}` : null;
+                const upstreamStatus = Number.isInteger(diagnostic?.upstream_status)
+                    ? `OpenSky HTTP ${diagnostic.upstream_status}`
+                    : null;
+                const diagnosticDetails = [curlCode, upstreamStatus].filter(Boolean).join(', ');
+                console.error('[flight-source/live] Request failed:', {
+                    status: response.status,
+                    diagnostic: diagnostic || null,
+                });
                 const message = payload?.message || 'Sumber posisi pesawat gagal dihubungi.';
-                throw new Error(diagnosticCode ? `${message} Kode: ${diagnosticCode} (detail server ada di log Railway).` : message);
+                const details = [diagnosticCode, diagnosticDetails].filter(Boolean).join(' · ');
+                throw new Error(details ? `${message} Diagnosis: ${details}.` : message);
             }
             showLiveAircraft(payload?.data || []);
         } catch (error) {

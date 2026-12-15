@@ -38,21 +38,34 @@ class FlightOperations extends BaseController
             $payload = json_decode($response->getBody(), true, 512, JSON_THROW_ON_ERROR);
         } catch (\Throwable $e) {
             $message = $e->getMessage();
+            $curlCode = preg_match('/cURL error\s+(\d+)/i', $message, $curlMatch) === 1
+                ? (int) $curlMatch[1]
+                : null;
+            $upstreamStatus = preg_match('/\b([45]\d{2})\b/', $message, $statusMatch) === 1
+                ? (int) $statusMatch[1]
+                : null;
             $diagnosticCode = match (true) {
                 preg_match('/connection timed out|failed to connect|could not connect/i', $message) === 1 => 'connection_timeout',
                 preg_match('/timed out|timeout/i', $message) === 1 => 'request_timeout',
-                preg_match('/status code\s+[45]\d{2}/i', $message) === 1 => 'upstream_http_error',
+                $upstreamStatus !== null => 'upstream_http_error',
+                $curlCode !== null => 'upstream_connection_error',
                 $e instanceof \JsonException => 'invalid_upstream_response',
                 default => 'upstream_unavailable',
             };
-            $safeMessage = substr(str_replace(["\r", "\n"], ' ', $message), 0, 500);
-            log_message('error', 'OpenSky live aircraft request failed [' . $diagnosticCode . '] (' . get_class($e) . '): ' . $safeMessage);
+            $diagnostic = array_filter([
+                'code'            => $diagnosticCode,
+                'curl_code'       => $curlCode,
+                'upstream_status' => $upstreamStatus,
+            ], static fn ($value): bool => $value !== null);
+            $logMessage = 'OpenSky live aircraft request failed: ' . json_encode($diagnostic);
+            log_message('error', $logMessage);
+            error_log($logMessage);
 
             return $this->response
                 ->setStatusCode(502)
                 ->setJSON([
                     'message'    => 'Data OpenSky sedang tidak tersedia. Coba lagi beberapa saat.',
-                    'diagnostic' => ['code' => $diagnosticCode],
+                    'diagnostic' => $diagnostic,
                 ]);
         }
 
