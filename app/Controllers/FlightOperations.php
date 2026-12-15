@@ -19,8 +19,9 @@ class FlightOperations extends BaseController
 
         try {
             $client = service('curlrequest', [
-                'connect_timeout' => 20,
+                'connect_timeout' => 8,
                 'timeout'         => 45,
+                'force_ip_resolve' => 'v4',
                 'headers'         => [
                     'Accept'     => 'application/json',
                     'User-Agent' => 'GSGFlightDesk/1.0',
@@ -38,7 +39,7 @@ class FlightOperations extends BaseController
             $payload = json_decode($response->getBody(), true, 512, JSON_THROW_ON_ERROR);
         } catch (\Throwable $e) {
             $message = $e->getMessage();
-            $curlCode = preg_match('/cURL error\s+(\d+)/i', $message, $curlMatch) === 1
+            $curlCode = preg_match('/^\s*(\d+)\s*:/', $message, $curlMatch) === 1
                 ? (int) $curlMatch[1]
                 : null;
             $upstreamStatus = preg_match('/\b([45]\d{2})\b/', $message, $statusMatch) === 1
@@ -52,12 +53,20 @@ class FlightOperations extends BaseController
                 $e instanceof \JsonException => 'invalid_upstream_response',
                 default => 'upstream_unavailable',
             };
+            $safeMessage = substr(
+                preg_replace('/https?:\/\/\S+/i', '[upstream URL]', str_replace(["\r", "\n"], ' ', $message)) ?? '',
+                0,
+                300
+            );
             $diagnostic = array_filter([
                 'code'            => $diagnosticCode,
                 'curl_code'       => $curlCode,
                 'upstream_status' => $upstreamStatus,
             ], static fn ($value): bool => $value !== null);
-            $logMessage = 'OpenSky live aircraft request failed: ' . json_encode($diagnostic);
+            $logMessage = 'OpenSky live aircraft request failed: '
+                . json_encode($diagnostic)
+                . ' '
+                . $safeMessage;
             log_message('error', $logMessage);
             error_log($logMessage);
 

@@ -33,7 +33,7 @@ class Database extends Config
         'DBDriver'     => 'MySQLi',
         'DBPrefix'     => '',
         'pConnect'     => false,
-        'DBDebug'      => true,
+        'DBDebug'      => ENVIRONMENT !== 'production',
         'charset'      => 'utf8mb4',
         'DBCollat'     => 'utf8mb4_general_ci',
         'swapPre'      => '',
@@ -265,6 +265,26 @@ class Database extends Config
         $this->default['username'] = rawurldecode((string) ($parts['user'] ?? ''));
         $this->default['password'] = rawurldecode((string) ($parts['pass'] ?? ''));
         $this->default['port'] = (int) ($parts['port'] ?? $defaultPort);
+
+        if ($this->default['DBDriver'] === 'Postgre') {
+            $query = [];
+            parse_str((string) ($parts['query'] ?? ''), $query);
+            $sslMode = $query['sslmode'] ?? $this->environmentValue('DB_SSLMODE');
+
+            if ($sslMode === '' && ENVIRONMENT === 'production') {
+                $sslMode = 'require';
+            }
+
+            if ($sslMode !== '') {
+                $validSslModes = ['disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full'];
+
+                if (! is_string($sslMode) || ! in_array($sslMode, $validSslModes, true)) {
+                    throw new \RuntimeException('PostgreSQL sslmode is invalid.');
+                }
+
+                $this->default['sslmode'] = $sslMode;
+            }
+        }
     }
 
     private function environmentValue(string $key): string
