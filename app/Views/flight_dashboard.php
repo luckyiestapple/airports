@@ -402,10 +402,27 @@
         liveResults.replaceChildren();
         try {
             const response = await fetch(liveAircraftUrl, { headers: { Accept: 'application/json' } });
-            const payload = await response.json();
-            if (!response.ok) throw new Error(payload.message || 'Sumber posisi pesawat gagal dihubungi.');
-            showLiveAircraft(payload.data || []);
+            const contentType = response.headers.get('content-type') || '';
+            let payload;
+            try {
+                payload = await response.json();
+            } catch {
+                console.error('[flight-source/live] Non-JSON response:', {
+                    status: response.status,
+                    contentType: contentType || '(missing)',
+                });
+                throw new Error(`Server mengirim respons tidak valid (HTTP ${response.status}).`);
+            }
+
+            if (!response.ok) {
+                const diagnosticCode = typeof payload?.diagnostic?.code === 'string' ? payload.diagnostic.code : null;
+                console.error('[flight-source/live] Request failed:', diagnosticCode || response.status);
+                const message = payload?.message || 'Sumber posisi pesawat gagal dihubungi.';
+                throw new Error(diagnosticCode ? `${message} Kode: ${diagnosticCode} (detail server ada di log Railway).` : message);
+            }
+            showLiveAircraft(payload?.data || []);
         } catch (error) {
+            console.error('[flight-source/live] Request error:', error);
             liveStatus.textContent = error instanceof Error ? error.message : 'Sumber posisi pesawat gagal dihubungi.';
         } finally {
             liveButton.disabled = false;

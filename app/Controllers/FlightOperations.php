@@ -19,8 +19,8 @@ class FlightOperations extends BaseController
 
         try {
             $client = service('curlrequest', [
-                'connect_timeout' => 8,
-                'timeout'         => 30,
+                'connect_timeout' => 20,
+                'timeout'         => 45,
                 'headers'         => [
                     'Accept'     => 'application/json',
                     'User-Agent' => 'GSGFlightDesk/1.0',
@@ -37,12 +37,23 @@ class FlightOperations extends BaseController
             ]);
             $payload = json_decode($response->getBody(), true, 512, JSON_THROW_ON_ERROR);
         } catch (\Throwable $e) {
-            $error = substr(str_replace(["\r", "\n"], ' ', $e->getMessage()), 0, 500);
-            log_message('error', 'OpenSky live aircraft request failed (' . get_class($e) . '): ' . $error);
+            $message = $e->getMessage();
+            $diagnosticCode = match (true) {
+                preg_match('/connection timed out|failed to connect|could not connect/i', $message) === 1 => 'connection_timeout',
+                preg_match('/timed out|timeout/i', $message) === 1 => 'request_timeout',
+                preg_match('/status code\s+[45]\d{2}/i', $message) === 1 => 'upstream_http_error',
+                $e instanceof \JsonException => 'invalid_upstream_response',
+                default => 'upstream_unavailable',
+            };
+            $safeMessage = substr(str_replace(["\r", "\n"], ' ', $message), 0, 500);
+            log_message('error', 'OpenSky live aircraft request failed [' . $diagnosticCode . '] (' . get_class($e) . '): ' . $safeMessage);
 
             return $this->response
                 ->setStatusCode(502)
-                ->setJSON(['message' => 'Data OpenSky sedang tidak tersedia. Coba lagi beberapa saat.']);
+                ->setJSON([
+                    'message'    => 'Data OpenSky sedang tidak tersedia. Coba lagi beberapa saat.',
+                    'diagnostic' => ['code' => $diagnosticCode],
+                ]);
         }
 
         $aircraft = [];
