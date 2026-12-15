@@ -77,7 +77,7 @@
     <h1>Uji koneksi OpenSky</h1>
     <p class="intro">Tes ini mengirim satu request data dari server Railway ke OpenSky Network. Jika OAuth client tersedia, server mengambil token (atau memakai token yang masih tersimpan sementara) sebelum request data. Cache posisi dilewati; hasilnya tidak disimpan ke armada. Klik tombol sekali untuk tes, lalu cek Railway application logs bila gagal.</p>
     <section class="panel" aria-labelledby="test-heading">
-        <h2 id="test-heading">Satu request langsung</h2>
+        <h2 id="test-heading">Tes koneksi data</h2>
         <p>Tes menggunakan endpoint dan area Indonesia yang sama dengan feed OpenSky. Tanpa OAuth client, koneksi diuji secara anonim. Tes tidak berjalan otomatis atau berulang.</p>
         <button id="run-test" type="button">Jalankan satu tes OpenSky</button>
         <p id="status" role="status" aria-live="polite"></p>
