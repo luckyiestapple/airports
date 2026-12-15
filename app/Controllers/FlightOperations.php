@@ -19,8 +19,8 @@ class FlightOperations extends BaseController
 
         try {
             $client = service('curlrequest', [
-                'connect_timeout' => 5,
-                'timeout'         => 12,
+                'connect_timeout' => 8,
+                'timeout'         => 30,
                 'headers'         => [
                     'Accept'     => 'application/json',
                     'User-Agent' => 'GSGFlightDesk/1.0',
