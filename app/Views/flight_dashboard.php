@@ -191,7 +191,7 @@
         <div>
             <p class="eyebrow">Pusat operasi / Indonesia</p>
             <h1>Armada & jadwal</h1>
-            <p class="intro">Pantau pesawat yang terlihat di OpenSky, kelola armada, dan catat jadwal penerbangan beserta sumbernya.</p>
+            <p class="intro">Pantau posisi pesawat live dari jaringan ADS-B, kelola armada, dan catat jadwal penerbangan beserta sumbernya.</p>
         </div>
         <div class="source-stamp">Operasional GSG<br>Data langsung + catatan operator</div>
     </section>
@@ -219,11 +219,11 @@
 
     <section aria-labelledby="fleet-title">
         <div class="section-head">
-            <div><p class="section-kicker">Armada / 01</p><h2 id="fleet-title">Pesawat terpantau</h2><p>Rekam ICAO24 dari posisi publik OpenSky; data tidak dibuat dari contoh.</p></div>
+            <div><p class="section-kicker">Armada / 01</p><h2 id="fleet-title">Pesawat terpantau</h2><p>Rekam ICAO24 dari posisi ADS-B live; data tidak dibuat dari contoh.</p></div>
             <button class="action-button primary" id="load-live" type="button">Cari pesawat live</button>
         </div>
         <div class="live-panel" id="live-panel" hidden>
-            <div class="live-panel-head"><div><h3>Lalu lintas udara Indonesia & kawasan sekitar</h3><p>Sumber: OpenSky Network · posisi disimpan sementara selama 15 menit.</p></div></div>
+            <div class="live-panel-head"><div><h3>Lalu lintas udara di titik pantau Indonesia</h3><p>Empat area pantau · radius maksimal 250 NM per area · cache 15 menit.</p></div></div>
             <p id="live-status" aria-live="polite"></p>
             <div id="live-results" class="live-grid"></div>
         </div>
@@ -332,7 +332,7 @@
         </div>
     </section>
 </main>
-<footer>Posisi pesawat: OpenSky Network · Bandara: OurAirports · Jadwal: sumber operator</footer>
+<footer>Posisi pesawat: <a href="https://www.adsb.lol/" target="_blank" rel="noopener noreferrer">ADSB.lol</a> (ODbL 1.0), OpenSky Network sebagai cadangan · Bandara: OurAirports · Jadwal: sumber operator</footer>
 <script>
     const liveButton = document.getElementById('load-live');
     const livePanel = document.getElementById('live-panel');
@@ -351,14 +351,14 @@
         form.append(field);
     }
 
-    function showLiveAircraft(records) {
+    function showLiveAircraft(records, source) {
         liveResults.replaceChildren();
         if (records.length === 0) {
-            liveStatus.textContent = 'Tidak ada pesawat yang dikembalikan untuk area ini.';
+            liveStatus.textContent = `Tidak ada pesawat yang dikembalikan untuk area ini · ${source}`;
             return;
         }
 
-        liveStatus.textContent = `${records.length} pesawat terdeteksi · OpenSky Network`;
+        liveStatus.textContent = `${records.length} pesawat terdeteksi · ${source}`;
         records.slice(0, 24).forEach((plane) => {
             const card = document.createElement('article');
             card.className = 'live-card';
@@ -417,20 +417,25 @@
             if (!response.ok) {
                 const diagnostic = payload?.diagnostic;
                 const diagnosticCode = typeof diagnostic?.code === 'string' ? diagnostic.code : null;
-                const curlCode = Number.isInteger(diagnostic?.curl_code) ? `cURL ${diagnostic.curl_code}` : null;
-                const upstreamStatus = Number.isInteger(diagnostic?.upstream_status)
-                    ? `OpenSky HTTP ${diagnostic.upstream_status}`
-                    : null;
-                const diagnosticDetails = [curlCode, upstreamStatus].filter(Boolean).join(', ');
+                const providerDetails = Object.entries(diagnostic?.providers || {})
+                    .flatMap(([provider, details]) => {
+                        const entries = Array.isArray(details) ? details : [details];
+                        return entries.map((item) => [
+                            provider,
+                            typeof item?.code === 'string' ? item.code : null,
+                            Number.isInteger(item?.curl_code) ? `cURL ${item.curl_code}` : null,
+                            Number.isInteger(item?.upstream_status) ? `HTTP ${item.upstream_status}` : null,
+                        ].filter(Boolean).join(' '));
+                    });
                 console.error('[flight-source/live] Request failed:', {
                     status: response.status,
                     diagnostic: diagnostic || null,
                 });
                 const message = payload?.message || 'Sumber posisi pesawat gagal dihubungi.';
-                const details = [diagnosticCode, diagnosticDetails].filter(Boolean).join(' · ');
+                const details = [diagnosticCode, ...providerDetails].filter(Boolean).join(' · ');
                 throw new Error(details ? `${message} Diagnosis: ${details}.` : message);
             }
-            showLiveAircraft(payload?.data || []);
+            showLiveAircraft(payload?.data || [], payload?.source || 'sumber tidak diketahui');
         } catch (error) {
             console.error('[flight-source/live] Request error:', error);
             liveStatus.textContent = error instanceof Error ? error.message : 'Sumber posisi pesawat gagal dihubungi.';

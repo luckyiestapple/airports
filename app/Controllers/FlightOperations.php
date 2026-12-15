@@ -10,17 +10,33 @@ class FlightOperations extends BaseController
     public function liveAircraft()
     {
         $cache = service('cache');
-        $cacheKey = 'gsg_opensky_indonesia_states';
+        $cacheKey = 'gsg_live_aircraft_v3';
         $cached = $cache->get($cacheKey);
 
-        if (is_array($cached)) {
-            return $this->response->setJSON(['data' => $cached, 'source' => 'OpenSky Network']);
+        if (
+            is_array($cached)
+            && is_array($cached['data'] ?? null)
+            && is_string($cached['source'] ?? null)
+        ) {
+            return $this->response->setJSON($cached);
         }
+
+        $sourceErrors = [];
+        $adsbResult = $this->fetchAdsbLolAircraft();
+
+        if ($adsbResult['success']) {
+            $result = ['data' => $adsbResult['aircraft'], 'source' => 'ADSB.lol'];
+            $cache->save($cacheKey, $result, 900);
+
+            return $this->response->setJSON($result);
+        }
+
+        $sourceErrors['ADSB.lol'] = $adsbResult['diagnostics'];
 
         try {
             $client = service('curlrequest', [
-                'connect_timeout' => 8,
-                'timeout'         => 45,
+                'connect_timeout' => 3,
+                'timeout'         => 4,
                 'force_ip_resolve' => 'v4',
                 'headers'         => [
                     'Accept'     => 'application/json',
@@ -37,47 +53,151 @@ class FlightOperations extends BaseController
                 ],
             ]);
             $payload = json_decode($response->getBody(), true, 512, JSON_THROW_ON_ERROR);
-        } catch (\Throwable $e) {
-            $message = $e->getMessage();
-            $curlCode = preg_match('/^\s*(\d+)\s*:/', $message, $curlMatch) === 1
-                ? (int) $curlMatch[1]
-                : null;
-            $upstreamStatus = preg_match('/\b([45]\d{2})\b/', $message, $statusMatch) === 1
-                ? (int) $statusMatch[1]
-                : null;
-            $diagnosticCode = match (true) {
-                preg_match('/connection timed out|failed to connect|could not connect/i', $message) === 1 => 'connection_timeout',
-                preg_match('/timed out|timeout/i', $message) === 1 => 'request_timeout',
-                $upstreamStatus !== null => 'upstream_http_error',
-                $curlCode !== null => 'upstream_connection_error',
-                $e instanceof \JsonException => 'invalid_upstream_response',
-                default => 'upstream_unavailable',
-            };
-            $safeMessage = substr(
-                preg_replace('/https?:\/\/\S+/i', '[upstream URL]', str_replace(["\r", "\n"], ' ', $message)) ?? '',
-                0,
-                300
-            );
-            $diagnostic = array_filter([
-                'code'            => $diagnosticCode,
-                'curl_code'       => $curlCode,
-                'upstream_status' => $upstreamStatus,
-            ], static fn ($value): bool => $value !== null);
-            $logMessage = 'OpenSky live aircraft request failed: '
-                . json_encode($diagnostic)
-                . ' '
-                . $safeMessage;
-            log_message('error', $logMessage);
-            error_log($logMessage);
+            $aircraft = $this->normalizeOpenSkyAircraft($payload);
+            $result = ['data' => $aircraft, 'source' => 'OpenSky Network'];
+            $cache->save($cacheKey, $result, 900);
 
-            return $this->response
-                ->setStatusCode(502)
-                ->setJSON([
-                    'message'    => 'Data OpenSky sedang tidak tersedia. Coba lagi beberapa saat.',
-                    'diagnostic' => $diagnostic,
-                ]);
+            return $this->response->setJSON($result);
+        } catch (\Throwable $e) {
+            $sourceErrors['OpenSky Network'] = $this->diagnoseLiveSourceFailure($e);
         }
 
+        $diagnostic = [
+            'code'      => 'all_sources_unavailable',
+            'providers' => $sourceErrors,
+        ];
+        $logMessage = 'Live aircraft sources unavailable: ' . json_encode($diagnostic);
+        log_message('error', $logMessage);
+        error_log($logMessage);
+
+        return $this->response
+            ->setStatusCode(502)
+            ->setJSON([
+                'message'    => 'Semua sumber posisi pesawat sedang tidak tersedia. Coba lagi beberapa saat.',
+                'diagnostic' => $diagnostic,
+            ]);
+    }
+
+    /**
+     * @return array{success: bool, aircraft: list<array<string, mixed>>, diagnostics: list<array<string, int|string>>}
+     */
+    private function fetchAdsbLolAircraft(): array
+    {
+        $regions = [
+            ['latitude' => 3.6, 'longitude' => 98.7],
+            ['latitude' => -6.2, 'longitude' => 106.8],
+            ['latitude' => -5.1, 'longitude' => 119.4],
+            ['latitude' => -2.5, 'longitude' => 140.7],
+        ];
+        try {
+            $client = service('curlrequest', [
+                'connect_timeout' => 2,
+                'timeout'         => 3,
+                'force_ip_resolve' => 'v4',
+                'headers'         => [
+                    'Accept'     => 'application/json',
+                    'User-Agent' => 'GSGFlightDesk/1.0',
+                ],
+            ]);
+        } catch (\Throwable $e) {
+            return [
+                'success'     => false,
+                'aircraft'    => [],
+                'diagnostics' => [$this->diagnoseLiveSourceFailure($e)],
+            ];
+        }
+        $aircraft = [];
+        $successfulRegions = 0;
+        $diagnostics = [];
+
+        foreach ($regions as $region) {
+            $url = sprintf(
+                'https://api.adsb.lol/v2/point/%s/%s/250',
+                $region['latitude'],
+                $region['longitude']
+            );
+
+            try {
+                $response = $client->get($url);
+                $payload = json_decode($response->getBody(), true, 512, JSON_THROW_ON_ERROR);
+
+                if (! is_array($payload) || ! is_array($payload['ac'] ?? null)) {
+                    throw new \UnexpectedValueException('ADSB.lol returned an invalid aircraft response.');
+                }
+
+                $successfulRegions++;
+
+                foreach ($payload['ac'] as $record) {
+                    if (! is_array($record)) {
+                        continue;
+                    }
+
+                    $normalized = $this->normalizeAdsbLolAircraft($record);
+                    if ($normalized !== null) {
+                        $aircraft[$normalized['icao24']] ??= $normalized;
+                    }
+                }
+            } catch (\Throwable $e) {
+                $diagnostics[] = $this->diagnoseLiveSourceFailure($e);
+                break;
+            }
+        }
+
+        return [
+            'success'     => $successfulRegions > 0,
+            'aircraft'    => array_values($aircraft),
+            'diagnostics' => $diagnostics,
+        ];
+    }
+
+    private function normalizeAdsbLolAircraft(array $record): ?array
+    {
+        $icao24 = strtolower(trim((string) ($record['hex'] ?? '')));
+        $latitude = $record['lat'] ?? null;
+        $longitude = $record['lon'] ?? null;
+
+        if (
+            preg_match('/^[a-f0-9]{6}$/', $icao24) !== 1
+            || ! is_numeric($latitude)
+            || ! is_numeric($longitude)
+        ) {
+            return null;
+        }
+
+        $latitude = (float) $latitude;
+        $longitude = (float) $longitude;
+
+        if ($latitude < -90 || $latitude > 90 || $longitude < -180 || $longitude > 180) {
+            return null;
+        }
+
+        $barometricAltitude = $record['alt_baro'] ?? null;
+        $onGround = is_string($barometricAltitude) && strtolower($barometricAltitude) === 'ground';
+        $altitudeFeet = is_numeric($barometricAltitude)
+            ? (float) $barometricAltitude
+            : (is_numeric($record['alt_geom'] ?? null) ? (float) $record['alt_geom'] : null);
+        $callsign = is_string($record['flight'] ?? null) ? trim($record['flight']) : '';
+
+        if (preg_match('/^@+$/', $callsign) === 1) {
+            $callsign = '';
+        }
+
+        return [
+            'icao24'         => $icao24,
+            'callsign'       => $callsign,
+            'origin_country' => '',
+            'longitude'      => $longitude,
+            'latitude'       => $latitude,
+            'altitude_m'     => $altitudeFeet === null || $onGround ? null : $altitudeFeet * 0.3048,
+            'on_ground'      => $onGround,
+            'velocity_ms'    => is_numeric($record['gs'] ?? null) ? (float) $record['gs'] * 0.514444 : null,
+            'category'       => null,
+            'source_url'     => 'https://api.adsb.lol/v2/hex/' . $icao24,
+        ];
+    }
+
+    private function normalizeOpenSkyAircraft(array $payload): array
+    {
         $aircraft = [];
         foreach (($payload['states'] ?? []) as $state) {
             if (! is_array($state) || ! is_string($state[0] ?? null)) {
@@ -103,9 +223,49 @@ class FlightOperations extends BaseController
             ];
         }
 
-        $cache->save($cacheKey, $aircraft, 900);
+        return $aircraft;
+    }
 
-        return $this->response->setJSON(['data' => $aircraft, 'source' => 'OpenSky Network']);
+    /**
+     * @return array{code: string, curl_code?: int, upstream_status?: int}
+     */
+    private function diagnoseLiveSourceFailure(\Throwable $exception): array
+    {
+        $message = $exception->getMessage();
+        $curlCode = preg_match('/^\s*(\d+)\s*:/', $message, $curlMatch) === 1
+            ? (int) $curlMatch[1]
+            : null;
+        $upstreamStatus = preg_match('/(?:returned error:\s*|status code\s+|HTTP\s+)([45]\d{2})\b/i', $message, $statusMatch) === 1
+            ? (int) $statusMatch[1]
+            : null;
+        $code = match (true) {
+            preg_match('/connection timed out|failed to connect|could not connect/i', $message) === 1 => 'connection_timeout',
+            preg_match('/timed out|timeout/i', $message) === 1 => 'request_timeout',
+            $upstreamStatus === 429 => 'rate_limited',
+            $upstreamStatus !== null => 'upstream_http_error',
+            $curlCode === 6 => 'dns_resolution_failed',
+            $curlCode !== null => 'upstream_connection_error',
+            $exception instanceof \JsonException => 'invalid_upstream_response',
+            default => 'upstream_unavailable',
+        };
+        $diagnostic = array_filter([
+            'code'            => $code,
+            'curl_code'       => $curlCode,
+            'upstream_status' => $upstreamStatus,
+        ], static fn ($value): bool => $value !== null);
+        $safeMessage = substr(
+            preg_replace('/https?:\/\/\S+/i', '[upstream URL]', str_replace(["\r", "\n"], ' ', $message)) ?? '',
+            0,
+            300
+        );
+        $logMessage = 'Live aircraft provider request failed: '
+            . json_encode($diagnostic)
+            . ' '
+            . $safeMessage;
+        log_message('error', $logMessage);
+        error_log($logMessage);
+
+        return $diagnostic;
     }
 
     public function createAircraft()
