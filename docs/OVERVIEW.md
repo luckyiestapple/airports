@@ -10,15 +10,17 @@ GSG Flight Desk adalah dashboard operasional untuk pesawat dan jadwal penerbanga
 ## Alur utama
 
 1. Operator masuk memakai `APP_ADMIN_PASSWORD`.
-2. Operator membuka pencarian live OpenSky.
-3. Operator menyimpan pesawat yang nyata ke database GSG.
-4. Operator membuat jadwal yang mengacu pada pesawat tersimpan.
-5. GSG membaca Pilot dan Wisata API untuk panel Network overview.
-6. Panel ini tersedia juga pada Pilot Registry dan Wisata Workspace dengan kombinasi endpoint yang relevan untuk app tersebut.
+2. Operator mencari posisi live dari ADSB.lol; OpenSky digunakan sebagai cadangan.
+3. Operator dapat menguji koneksi server ke OpenSky satu kali dari halaman `/opensky-test`.
+4. Operator menyimpan pesawat yang nyata ke database GSG.
+5. Operator membuat jadwal yang mengacu pada pesawat tersimpan.
+6. GSG membaca Pilot dan Wisata API untuk panel Network overview.
+7. Panel ini tersedia juga pada Pilot Registry dan Wisata Workspace dengan kombinasi endpoint yang relevan untuk app tersebut.
 
 ## Sumber nyata
 
-- OpenSky: posisi pesawat live dan ICAO24.
+- ADSB.lol: posisi pesawat live dari titik pantau regional.
+- OpenSky: posisi pesawat live, ICAO24, dan fallback/test koneksi server.
 - OurAirports: referensi kode bandara dan data open data.
 - Jadwal: hanya record operator yang menyertakan sumber URL.
 

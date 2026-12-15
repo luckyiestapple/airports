@@ -86,6 +86,12 @@ class FlightOperations extends BaseController
                 ]);
         }
 
+        error_log('OpenSky connectivity test succeeded: ' . json_encode([
+            'upstream_status' => $result['upstream_status'],
+            'elapsed_ms'      => $elapsedMs,
+            'aircraft_count'  => count($result['aircraft']),
+        ]));
+
         $countries = array_values(array_unique(array_filter(array_column(
             $result['aircraft'],
             'origin_country'
@@ -110,7 +116,7 @@ class FlightOperations extends BaseController
     }
 
     /**
-     * @return array{success: bool, aircraft: list<array<string, mixed>>, diagnostics: list<array<string, int|string>>, upstream_status?: int}
+     * @return array{success: bool, aircraft: list<array<string, mixed>>, diagnostics: list<array<string, int|string>>}
      */
     private function fetchAdsbLolAircraft(): array
     {
@@ -250,7 +256,11 @@ class FlightOperations extends BaseController
             }
 
             $payload = json_decode($response->getBody(), true, 512, JSON_THROW_ON_ERROR);
-            if (! is_array($payload) || (! is_array($payload['states'] ?? null) && ($payload['states'] ?? null) !== null)) {
+            if (
+                ! is_array($payload)
+                || ! array_key_exists('states', $payload)
+                || (! is_array($payload['states']) && $payload['states'] !== null)
+            ) {
                 throw new \UnexpectedValueException('OpenSky returned an invalid aircraft response.');
             }
 
