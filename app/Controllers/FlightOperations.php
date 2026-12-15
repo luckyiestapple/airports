@@ -2,6 +2,7 @@
 
 namespace App\Controllers;
 
+use CodeIgniter\Cache\CacheInterface;
 use App\Models\AircraftModel;
 use App\Models\FlightScheduleModel;
 
@@ -10,7 +11,9 @@ class FlightOperations extends BaseController
     public function liveAircraft()
     {
         $cache = service('cache');
-        $cacheKey = 'gsg_live_aircraft_v5';
+        $cacheKey = 'gsg_live_aircraft_v6';
+        $staleCacheKey = $cacheKey . '_stale';
+        $adsbCooldownKey = 'gsg_adsb_lol_cooldown_v1';
         $cached = $cache->get($cacheKey);
 
         if (
@@ -22,7 +25,17 @@ class FlightOperations extends BaseController
         }
 
         $sourceErrors = [];
-        $adsbResult = $this->fetchAdsbLolAircraft();
+        $cooldown = $cache->get($adsbCooldownKey);
+        $adsbResult = is_array($cooldown) && (int) ($cooldown['until'] ?? 0) > time()
+            ? [
+                'success'     => false,
+                'aircraft'    => [],
+                'diagnostics' => [[
+                    'code'                 => 'rate_limited_cooldown',
+                    'retry_after_seconds' => (int) $cooldown['until'] - time(),
+                ]],
+            ]
+            : $this->fetchAdsbLolAircraft();
 
         if ($adsbResult['success']) {
             $source = $adsbResult['diagnostics'] === []
@@ -30,21 +43,39 @@ class FlightOperations extends BaseController
                 : 'ADSB.lol (cakupan parsial)';
             $result = ['data' => $adsbResult['aircraft'], 'source' => $source];
             $cache->save($cacheKey, $result, 900);
+            $cache->save($staleCacheKey, $result + ['cached_at' => time()], 21600);
+            $this->cacheAdsbRateLimit($cache, $adsbCooldownKey, $adsbResult['diagnostics']);
 
             return $this->response->setJSON($result);
         }
 
         $sourceErrors['ADSB.lol'] = $adsbResult['diagnostics'];
+        $this->cacheAdsbRateLimit($cache, $adsbCooldownKey, $adsbResult['diagnostics']);
 
         $openSkyResult = $this->fetchOpenSkyAircraft();
         if ($openSkyResult['success']) {
             $aircraft = $openSkyResult['aircraft'];
             $result = ['data' => $aircraft, 'source' => 'OpenSky Network'];
             $cache->save($cacheKey, $result, 900);
+            $cache->save($staleCacheKey, $result + ['cached_at' => time()], 21600);
 
             return $this->response->setJSON($result);
         }
         $sourceErrors['OpenSky Network'] = $openSkyResult['diagnostics'];
+
+        $stale = $cache->get($staleCacheKey);
+        if (
+            is_array($stale)
+            && is_array($stale['data'] ?? null)
+            && is_string($stale['source'] ?? null)
+            && is_int($stale['cached_at'] ?? null)
+        ) {
+            $ageMinutes = max(1, (int) ceil((time() - $stale['cached_at']) / 60));
+            $stale['source'] .= ' (cache ' . $ageMinutes . ' menit; sumber live gagal)';
+            log_message('warning', 'Live aircraft providers unavailable; returning stale cached data.');
+
+            return $this->response->setJSON($stale);
+        }
 
         $diagnostic = [
             'code'      => 'all_sources_unavailable',
@@ -116,6 +147,23 @@ class FlightOperations extends BaseController
         ]);
     }
 
+    private function cacheAdsbRateLimit(CacheInterface $cache, string $cacheKey, array $diagnostics): void
+    {
+        foreach ($diagnostics as $diagnostic) {
+            if (($diagnostic['code'] ?? null) !== 'rate_limited') {
+                continue;
+            }
+
+            $retryAfter = is_numeric($diagnostic['retry_after_seconds'] ?? null)
+                ? (int) $diagnostic['retry_after_seconds']
+                : 86400;
+            $retryAfter = max(60, min($retryAfter, 86400));
+            $cache->save($cacheKey, ['until' => time() + $retryAfter], $retryAfter);
+
+            return;
+        }
+    }
+
     /**
      * @return array{success: bool, aircraft: list<array<string, mixed>>, diagnostics: list<array<string, int|string>>}
      */
@@ -133,9 +181,10 @@ class FlightOperations extends BaseController
         $successfulRegions = 0;
         $diagnostics = [];
         $handles = [];
+        $responseHeaders = [];
 
         try {
-            foreach ($regions as $region) {
+            foreach ($regions as $index => $region) {
                 $url = sprintf(
                     'https://api.adsb.lol/v2/point/%s/%s/250',
                     $region['latitude'],
@@ -145,6 +194,7 @@ class FlightOperations extends BaseController
                 if ($handle === false) {
                     throw new \RuntimeException('Unable to initialize ADSB.lol request.');
                 }
+                $responseHeaders[$index] = [];
                 curl_setopt_array($handle, [
                     CURLOPT_RETURNTRANSFER => true,
                     CURLOPT_CONNECTTIMEOUT => 2,
@@ -154,6 +204,14 @@ class FlightOperations extends BaseController
                         'Accept: application/json',
                         'User-Agent: GSGFlightDesk/1.0',
                     ],
+                    CURLOPT_HEADERFUNCTION => static function ($curl, string $headerLine) use (&$responseHeaders, $index): int {
+                        $parts = explode(':', $headerLine, 2);
+                        if (count($parts) === 2) {
+                            $responseHeaders[$index][strtolower(trim($parts[0]))] = trim($parts[1]);
+                        }
+
+                        return strlen($headerLine);
+                    },
                 ]);
                 curl_multi_add_handle($multiHandle, $handle);
                 $handles[] = $handle;
@@ -169,7 +227,7 @@ class FlightOperations extends BaseController
                 }
             } while ($running > 0);
 
-            foreach ($handles as $handle) {
+            foreach ($handles as $index => $handle) {
                 try {
                     $body = curl_multi_getcontent($handle);
                     $curlCode = curl_errno($handle);
@@ -180,7 +238,23 @@ class FlightOperations extends BaseController
 
                     $upstreamStatus = (int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
                     if ($upstreamStatus >= 400) {
-                        throw new \RuntimeException('Upstream HTTP ' . $upstreamStatus);
+                        $exception = new \RuntimeException('Upstream HTTP ' . $upstreamStatus);
+                        $diagnostic = $this->diagnoseLiveSourceFailure($exception);
+                        if ($upstreamStatus === 429) {
+                            $retryAfter = $responseHeaders[$index]['retry-after'] ?? null;
+                            if (is_string($retryAfter) && $retryAfter !== '') {
+                                $retryAt = ctype_digit($retryAfter)
+                                    ? time() + (int) $retryAfter
+                                    : strtotime($retryAfter);
+                                if ($retryAt !== false) {
+                                    $diagnostic['retry_after_seconds'] = max(0, $retryAt - time());
+                                }
+                            }
+                            $diagnostics[] = $diagnostic;
+                            continue;
+                        }
+
+                        throw $exception;
                     }
 
                     $payload = json_decode((string) $body, true, 512, JSON_THROW_ON_ERROR);

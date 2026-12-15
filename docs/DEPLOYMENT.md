@@ -53,6 +53,13 @@ request/hari per replica saat cache selalu kedaluwarsa. Beberapa replica atau
 request ulang setelah kegagalan dapat meningkatkan pemakaian. Posisi dari
 ADSB.lol menggunakan data ODbL 1.0.
 
+Jika ADSB.lol mengembalikan HTTP 429, aplikasi menghormati `Retry-After` bila
+tersedia; bila tidak, provider didinginkan selama 24 jam agar tombol cari
+tidak mengulang request dan memperburuk limit. Jika kedua provider gagal,
+aplikasi mengembalikan data live terakhir yang tersimpan hingga enam jam dan
+menandainya sebagai cache; bila belum ada data tersimpan, endpoint mengirim
+HTTP 502 dengan diagnosis provider.
+
 Jika `OPENSKY_CLIENT_ID` dan `OPENSKY_CLIENT_SECRET` terisi, aplikasi meminta
 token OpenSky melalui OAuth2 client-credentials dan menggunakannya untuk
 autentikasi pada endpoint data. Token disimpan di cache server hingga 29 menit

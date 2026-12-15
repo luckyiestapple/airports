@@ -423,9 +423,13 @@
                         const entries = Array.isArray(details) ? details : [details];
                         return entries.map((item) => [
                             provider,
+                            typeof item?.stage === 'string' ? item.stage : null,
                             typeof item?.code === 'string' ? item.code : null,
                             Number.isInteger(item?.curl_code) ? `cURL ${item.curl_code}` : null,
                             Number.isInteger(item?.upstream_status) ? `HTTP ${item.upstream_status}` : null,
+                            Number.isInteger(item?.retry_after_seconds)
+                                ? `coba lagi sekitar ${Math.ceil(item.retry_after_seconds / 60)} menit`
+                                : null,
                         ].filter(Boolean).join(' '));
                     });
                 console.error('[flight-source/live] Request failed:', {
