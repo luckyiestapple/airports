@@ -28,7 +28,6 @@ RUN composer install \
 FROM php:8.2-fpm-alpine AS runtime
 
 RUN apk add --no-cache \
-        gettext \
         icu-libs \
         libcurl \
         libpq \
@@ -39,7 +38,7 @@ RUN apk add --no-cache \
 
 COPY --from=build /usr/local/lib/php/extensions/ /usr/local/lib/php/extensions/
 COPY --from=build /usr/local/etc/php/conf.d/ /usr/local/etc/php/conf.d/
-COPY --from=build --chown=www-data:www-data /app/ /app/
+COPY --from=build /app/ /app/
 COPY docker/nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY docker/php.ini /usr/local/etc/php/conf.d/99-app.ini
 COPY docker/php-fpm-pool.conf /usr/local/etc/php-fpm.d/www.conf
@@ -48,4 +47,4 @@ COPY docker/supervisord.conf /etc/supervisord.conf
 WORKDIR /app
 EXPOSE 8080
 
-CMD ["sh", "-c", "export PORT=${PORT:-8080}; envsubst '${PORT}' < /etc/nginx/templates/default.conf.template > /etc/nginx/http.d/default.conf; exec /usr/bin/supervisord -c /etc/supervisord.conf"]
+CMD ["sh", "-c", "mkdir -p /run/nginx && sed \"s/__PORT__/${PORT:-8080}/g\" /etc/nginx/templates/default.conf.template > /etc/nginx/http.d/default.conf && exec /usr/bin/supervisord -c /etc/supervisord.conf"]
