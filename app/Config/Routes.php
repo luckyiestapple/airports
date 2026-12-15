@@ -25,6 +25,7 @@ $routes->post('aircraft', 'FlightOperations::createAircraft', ['filter' => 'oper
 $routes->post('aircraft/(:num)/update', 'FlightOperations::updateAircraft/$1', ['filter' => 'operatorAuth']);
 $routes->post('aircraft/(:num)/delete', 'FlightOperations::deleteAircraft/$1', ['filter' => 'operatorAuth']);
 $routes->post('schedules', 'FlightOperations::createSchedule', ['filter' => 'operatorAuth']);
+$routes->post('schedules/import', 'FlightOperations::importAirLabsSchedule', ['filter' => 'operatorAuth']);
 $routes->post('schedules/(:num)/update', 'FlightOperations::updateSchedule/$1', ['filter' => 'operatorAuth']);
 $routes->post('schedules/(:num)/delete', 'FlightOperations::deleteSchedule/$1', ['filter' => 'operatorAuth']);
 

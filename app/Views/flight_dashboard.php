@@ -7,6 +7,10 @@
 /** @var string|null $notice */
 /** @var string|null $error */
 /** @var array{pilots:?int,places:?int,schedules:int,pilotStatus:string,placeStatus:string} $integration */
+$syncAircraft = array_values(array_filter(
+    $aircraft,
+    static fn (array $plane): bool => trim((string) ($plane['callsign'] ?? '')) !== ''
+));
 ?>
 <!doctype html>
 <html lang="id">
@@ -126,6 +130,7 @@
         .edit-fields button { width: 100%; }
 
         .schedule-layout { display: grid; grid-template-columns: minmax(0,1.3fr) minmax(290px,.7fr); gap: 16px; align-items: start; }
+        .schedule-tools { display: grid; gap: 12px; }
         .schedule-list { display: grid; gap: 10px; }
         .schedule-card { border-left: 2px solid var(--amber); }
         .schedule-top { display: flex; justify-content: space-between; gap: 12px; }
@@ -266,8 +271,8 @@
 
     <section aria-labelledby="schedule-title">
         <div class="section-head">
-            <div><p class="section-kicker">Dispatch / 02</p><h2 id="schedule-title">Jadwal penerbangan</h2><p>Setiap jadwal disimpan operator dengan tautan ke sumber jadwal aslinya.</p></div>
-            <a class="source-link" href="https://ourairports.com/data/" target="_blank" rel="noopener noreferrer">Data bandara OurAirports ↗</a>
+            <div><p class="section-kicker">Dispatch / 02</p><h2 id="schedule-title">Jadwal penerbangan</h2><p>Sinkronkan dari API gratis atau masukkan manual dengan sumber jadwal.</p></div>
+            <a class="source-link" href="https://airlabs.co/docs/schedules" target="_blank" rel="noopener noreferrer">AirLabs Schedules ↗</a>
         </div>
         <div class="schedule-layout">
             <div class="schedule-list">
@@ -316,24 +321,42 @@
                 <?php endif ?>
             </div>
 
-            <form class="schedule-form" method="post" action="<?= esc(site_url('schedules'), 'attr') ?>">
-                <?= csrf_field() ?>
-                <h3>Tambah jadwal</h3>
-                <div class="field"><label for="flight-number">Nomor penerbangan</label><input id="flight-number" name="flight_number" maxlength="16" placeholder="Contoh: GA402" required></div>
-                <div class="field"><label for="schedule-aircraft">Pesawat</label><select id="schedule-aircraft" name="aircraft_id" required <?= $aircraft === [] ? 'disabled' : '' ?>><option value="">Pilih pesawat</option><?php foreach ($aircraft as $plane): ?><option value="<?= (int) $plane['aircraft_id'] ?>"><?= esc($plane['icao24'] . ' · ' . ($plane['callsign'] ?: 'tanpa callsign')) ?></option><?php endforeach ?></select></div>
-                <div class="field"><label for="origin-airport">Bandara asal (ICAO/IATA)</label><input id="origin-airport" name="origin_airport" maxlength="8" placeholder="Contoh: WIII" required></div>
-                <div class="field"><label for="destination-airport">Bandara tujuan (ICAO/IATA)</label><input id="destination-airport" name="destination_airport" maxlength="8" placeholder="Contoh: WADD" required></div>
-                <div class="field"><label for="departure-at">Waktu berangkat (UTC)</label><input id="departure-at" type="datetime-local" name="departure_at" required></div>
-                <div class="field"><label for="arrival-at">Waktu tiba (UTC)</label><input id="arrival-at" type="datetime-local" name="arrival_at" required></div>
-                <div class="field"><label for="schedule-status">Status</label><select id="schedule-status" name="status"><option value="scheduled">Scheduled</option><option value="delayed">Delayed</option><option value="cancelled">Cancelled</option><option value="completed">Completed</option></select></div>
-                <div class="field"><label for="schedule-source">URL sumber jadwal</label><input id="schedule-source" type="url" name="source_url" placeholder="Tautan resmi operator" required></div>
-                <button class="primary" type="submit" <?= $aircraft === [] ? 'disabled' : '' ?>>Simpan jadwal</button>
-                <p class="form-help">Kode bandara dapat diverifikasi melalui OurAirports. Jadwal harus memiliki sumber operator; sistem tidak membuat jadwal contoh.</p>
-            </form>
+            <div class="schedule-tools">
+                <form class="schedule-form" method="post" action="<?= esc(site_url('schedules/import'), 'attr') ?>">
+                    <?= csrf_field() ?>
+                    <h3>Sinkronisasi otomatis · AirLabs</h3>
+                    <div class="field">
+                        <label for="sync-aircraft">Pesawat / callsign</label>
+                        <select id="sync-aircraft" name="aircraft_id" required <?= $syncAircraft === [] ? 'disabled' : '' ?>>
+                            <option value="">Pilih pesawat dengan callsign</option>
+                            <?php foreach ($syncAircraft as $plane): ?>
+                                <option value="<?= (int) $plane['aircraft_id'] ?>"><?= esc($plane['icao24'] . ' · ' . $plane['callsign']) ?></option>
+                            <?php endforeach ?>
+                        </select>
+                    </div>
+                    <button class="primary" type="submit" <?= $syncAircraft === [] ? 'disabled' : '' ?>>Ambil / perbarui jadwal</button>
+                    <p class="form-help">Perlu API key gratis AirLabs di environment <code>AIRLABS_API_KEY</code>. Sinkronisasi mencari callsign pesawat terpilih; cakupan jadwal maksimal sekitar 10 jam ke depan. Jadwal manual tidak ditimpa.</p>
+                </form>
+
+                <form class="schedule-form" method="post" action="<?= esc(site_url('schedules'), 'attr') ?>">
+                    <?= csrf_field() ?>
+                    <h3>Tambah jadwal manual</h3>
+                    <div class="field"><label for="flight-number">Nomor penerbangan</label><input id="flight-number" name="flight_number" maxlength="16" placeholder="Contoh: GA402" required></div>
+                    <div class="field"><label for="schedule-aircraft">Pesawat</label><select id="schedule-aircraft" name="aircraft_id" required <?= $aircraft === [] ? 'disabled' : '' ?>><option value="">Pilih pesawat</option><?php foreach ($aircraft as $plane): ?><option value="<?= (int) $plane['aircraft_id'] ?>"><?= esc($plane['icao24'] . ' · ' . ($plane['callsign'] ?: 'tanpa callsign')) ?></option><?php endforeach ?></select></div>
+                    <div class="field"><label for="origin-airport">Bandara asal (ICAO/IATA)</label><input id="origin-airport" name="origin_airport" maxlength="8" placeholder="Contoh: WIII" required></div>
+                    <div class="field"><label for="destination-airport">Bandara tujuan (ICAO/IATA)</label><input id="destination-airport" name="destination_airport" maxlength="8" placeholder="Contoh: WADD" required></div>
+                    <div class="field"><label for="departure-at">Waktu berangkat (UTC)</label><input id="departure-at" type="datetime-local" name="departure_at" required></div>
+                    <div class="field"><label for="arrival-at">Waktu tiba (UTC)</label><input id="arrival-at" type="datetime-local" name="arrival_at" required></div>
+                    <div class="field"><label for="schedule-status">Status</label><select id="schedule-status" name="status"><option value="scheduled">Scheduled</option><option value="delayed">Delayed</option><option value="cancelled">Cancelled</option><option value="completed">Completed</option></select></div>
+                    <div class="field"><label for="schedule-source">URL sumber jadwal</label><input id="schedule-source" type="url" name="source_url" placeholder="Tautan resmi operator" required></div>
+                    <button class="primary" type="submit" <?= $aircraft === [] ? 'disabled' : '' ?>>Simpan jadwal</button>
+                    <p class="form-help">Kode bandara dapat diverifikasi melalui OurAirports. Input manual tetap tersedia kapan saja.</p>
+                </form>
+            </div>
         </div>
     </section>
 </main>
-<footer>Posisi pesawat: <a href="https://www.adsb.lol/" target="_blank" rel="noopener noreferrer">ADSB.lol</a> (ODbL 1.0), OpenSky Network sebagai cadangan · Bandara: OurAirports · Jadwal: sumber operator</footer>
+<footer>Posisi pesawat: <a href="https://www.adsb.lol/" target="_blank" rel="noopener noreferrer">ADSB.lol</a> (ODbL 1.0), OpenSky Network sebagai cadangan · Jadwal: AirLabs (kuota gratis terbatas) atau input manual</footer>
 <script>
     const liveButton = document.getElementById('load-live');
     const livePanel = document.getElementById('live-panel');

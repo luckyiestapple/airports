@@ -693,6 +693,190 @@ class FlightOperations extends BaseController
         return $this->backWithNotice('Jadwal penerbangan berhasil dibuat.');
     }
 
+    public function importAirLabsSchedule()
+    {
+        $apiKey = trim((string) env('AIRLABS_API_KEY', ''));
+        if ($apiKey === '') {
+            return $this->backWithError('API key AirLabs belum diatur. Tambahkan AIRLABS_API_KEY di environment Railway.');
+        }
+
+        $aircraftId = (int) $this->request->getPost('aircraft_id');
+        try {
+            $aircraft = (new AircraftModel())->find($aircraftId);
+        } catch (\Throwable) {
+            return $this->backWithError('Database belum tersedia; sinkronisasi jadwal gagal.');
+        }
+
+        if (! is_array($aircraft)) {
+            return $this->backWithError('Pilih pesawat yang sudah tersimpan di armada.');
+        }
+
+        $callsign = strtoupper((string) preg_replace('/\s+/', '', (string) ($aircraft['callsign'] ?? '')));
+        if (! preg_match('/^[A-Z0-9]{2,12}$/', $callsign)) {
+            return $this->backWithError('Pesawat ini belum memiliki callsign yang valid untuk pencarian jadwal.');
+        }
+
+        try {
+            $response = service('curlrequest', [
+                'connect_timeout' => 5,
+                'timeout'         => 12,
+                'http_errors'     => false,
+                'headers'         => [
+                    'Accept'     => 'application/json',
+                    'User-Agent' => 'GSGFlightDesk/1.0',
+                ],
+            ])->get('https://airlabs.co/api/v9/schedules', [
+                'query' => [
+                    'api_key'    => $apiKey,
+                    'flight_icao' => $callsign,
+                    'limit'      => 50,
+                ],
+            ]);
+        } catch (\Throwable) {
+            log_message('warning', 'AirLabs schedule request failed before receiving a response.');
+
+            return $this->backWithError('AirLabs tidak dapat dihubungi. Coba lagi beberapa saat.');
+        }
+
+        $httpStatus = $response->getStatusCode();
+        $payload = json_decode($response->getBody(), true);
+        if ($httpStatus !== 200 || ! is_array($payload)) {
+            $upstreamMessage = is_array($payload['error'] ?? null)
+                ? (string) ($payload['error']['message'] ?? '')
+                : '';
+            $message = $upstreamMessage !== ''
+                ? 'AirLabs menolak permintaan: ' . substr($upstreamMessage, 0, 180)
+                : 'AirLabs mengembalikan respons yang tidak valid (HTTP ' . $httpStatus . ').';
+
+            return $this->backWithError($message);
+        }
+
+        $rows = $payload['response'] ?? [];
+        if (is_array($rows) && (isset($rows['flight_icao']) || isset($rows['flight_iata']))) {
+            $rows = [$rows];
+        }
+        if (! is_array($rows)) {
+            return $this->backWithError('Format data jadwal dari AirLabs tidak dikenali.');
+        }
+        if ($rows === []) {
+            return $this->backWithNotice('AirLabs tidak menemukan jadwal untuk callsign ' . $callsign . '. Data jadwal tersedia terbatas hingga sekitar 10 jam ke depan.');
+        }
+
+        $model = new FlightScheduleModel();
+        $sourceUrl = 'https://airlabs.co/docs/schedules';
+        $imported = 0;
+        $updated = 0;
+        $alreadyExists = 0;
+        $skipped = 0;
+
+        foreach ($rows as $row) {
+            if (! is_array($row)) {
+                $skipped++;
+                continue;
+            }
+
+            $flightNumber = strtoupper(trim((string) ($row['flight_icao'] ?? $row['flight_iata'] ?? $row['flight_number'] ?? $callsign)));
+            $origin = strtoupper(trim((string) ($row['dep_iata'] ?? $row['dep_icao'] ?? '')));
+            $destination = strtoupper(trim((string) ($row['arr_iata'] ?? $row['arr_icao'] ?? '')));
+            $departureAt = $this->airLabsUtcDateTime($row, 'dep');
+            $arrivalAt = $this->airLabsUtcDateTime($row, 'arr');
+
+            if (
+                $flightNumber === '' || strlen($flightNumber) > 16
+                || ! preg_match('/^[A-Z0-9]{3,8}$/', $origin)
+                || ! preg_match('/^[A-Z0-9]{3,8}$/', $destination)
+                || $departureAt === null || $arrivalAt === null
+                || strtotime($arrivalAt) <= strtotime($departureAt)
+            ) {
+                $skipped++;
+                continue;
+            }
+
+            $upstreamStatus = strtolower((string) ($row['status'] ?? 'scheduled'));
+            $status = match ($upstreamStatus) {
+                'cancelled' => 'cancelled',
+                'landed'    => 'completed',
+                default     => ((int) ($row['dep_delayed'] ?? 0) > 0 || (int) ($row['arr_delayed'] ?? 0) > 0)
+                    ? 'delayed'
+                    : 'scheduled',
+            };
+
+            $scheduleData = [
+                'flight_number'       => $flightNumber,
+                'aircraft_id'         => $aircraftId,
+                'origin_airport'      => $origin,
+                'destination_airport' => $destination,
+                'departure_at'        => $departureAt,
+                'arrival_at'          => $arrivalAt,
+                'status'              => $status,
+                'source_url'          => $sourceUrl,
+            ];
+
+            try {
+                $existing = $model->where('aircraft_id', $aircraftId)
+                    ->where('flight_number', $flightNumber)
+                    ->where('departure_at', $departureAt)
+                    ->first();
+
+                if (is_array($existing)) {
+                    if ($existing['source_url'] === $sourceUrl) {
+                        if ($model->update((int) $existing['schedule_id'], $scheduleData)) {
+                            $updated++;
+                        } else {
+                            $skipped++;
+                        }
+                    } else {
+                        $alreadyExists++;
+                    }
+                    continue;
+                }
+
+                if ($model->insert($scheduleData)) {
+                    $imported++;
+                } else {
+                    $skipped++;
+                }
+            } catch (\Throwable) {
+                $skipped++;
+            }
+        }
+
+        return $this->backWithNotice(sprintf(
+            'Sinkronisasi AirLabs selesai: %d jadwal baru, %d diperbarui, %d manual sudah ada, %d dilewati.',
+            $imported,
+            $updated,
+            $alreadyExists,
+            $skipped
+        ));
+    }
+
+    private function airLabsUtcDateTime(array $row, string $prefix): ?string
+    {
+        $utcField = $prefix . '_time_utc';
+        if (isset($row[$utcField]) && is_string($row[$utcField]) && trim($row[$utcField]) !== '') {
+            try {
+                return (new \DateTimeImmutable(trim($row[$utcField]), new \DateTimeZone('UTC')))
+                    ->setTimezone(new \DateTimeZone('UTC'))
+                    ->format('Y-m-d H:i:s');
+            } catch (\Throwable) {
+                return null;
+            }
+        }
+
+        $timestampField = $prefix . '_time_ts';
+        if (isset($row[$timestampField]) && is_numeric($row[$timestampField])) {
+            try {
+                return (new \DateTimeImmutable('@' . (int) $row[$timestampField]))
+                    ->setTimezone(new \DateTimeZone('UTC'))
+                    ->format('Y-m-d H:i:s');
+            } catch (\Throwable) {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
     public function updateSchedule(int $id)
     {
         $model = new FlightScheduleModel();
