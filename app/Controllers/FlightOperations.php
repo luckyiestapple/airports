@@ -25,7 +25,10 @@ class FlightOperations extends BaseController
         $adsbResult = $this->fetchAdsbLolAircraft();
 
         if ($adsbResult['success']) {
-            $result = ['data' => $adsbResult['aircraft'], 'source' => 'ADSB.lol'];
+            $source = $adsbResult['diagnostics'] === []
+                ? 'ADSB.lol'
+                : 'ADSB.lol (cakupan parsial)';
+            $result = ['data' => $adsbResult['aircraft'], 'source' => $source];
             $cache->save($cacheKey, $result, 900);
 
             return $this->response->setJSON($result);
