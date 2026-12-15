@@ -75,10 +75,10 @@
 <main>
     <p class="eyebrow">Diagnostik koneksi server</p>
     <h1>Uji koneksi OpenSky</h1>
-    <p class="intro">Tes ini mengirim satu request dari server Railway ke OpenSky Network. Cache dilewati; hasilnya tidak disimpan ke armada. Klik tombol sekali untuk menjalankan tes, lalu cek log aplikasi Railway jika koneksi gagal.</p>
+    <p class="intro">Tes ini mengirim satu request data dari server Railway ke OpenSky Network. Jika OAuth client tersedia, server mengambil token (atau memakai token yang masih tersimpan sementara) sebelum request data. Cache posisi dilewati; hasilnya tidak disimpan ke armada. Klik tombol sekali untuk tes, lalu cek Railway application logs bila gagal.</p>
     <section class="panel" aria-labelledby="test-heading">
         <h2 id="test-heading">Satu request langsung</h2>
-        <p>Request menggunakan endpoint dan area Indonesia yang sama dengan feed OpenSky. Tes tidak berjalan otomatis atau berulang.</p>
+        <p>Tes menggunakan endpoint dan area Indonesia yang sama dengan feed OpenSky. Tanpa OAuth client, koneksi diuji secara anonim. Tes tidak berjalan otomatis atau berulang.</p>
         <button id="run-test" type="button">Jalankan satu tes OpenSky</button>
         <p id="status" role="status" aria-live="polite"></p>
         <div id="details"></div>
@@ -115,6 +115,7 @@
                 (result.diagnostics || []).forEach((diagnostic) => {
                     const item = document.createElement('li');
                     const detailsText = [
+                        diagnostic.stage,
                         diagnostic.code,
                         Number.isInteger(diagnostic.curl_code) ? `cURL ${diagnostic.curl_code}` : null,
                         Number.isInteger(diagnostic.upstream_status) ? `upstream HTTP ${diagnostic.upstream_status}` : null,
@@ -129,7 +130,7 @@
 
             status.textContent = 'Koneksi OpenSky berhasil.';
             const summary = document.createElement('p');
-            summary.textContent = `Upstream HTTP ${result.upstream_status} · ${result.elapsed_ms} ms · ${result.aircraft_count} posisi · ${result.country_count} negara`;
+            summary.textContent = `Upstream HTTP ${result.upstream_status} · ${result.authentication} · ${result.elapsed_ms} ms · ${result.aircraft_count} posisi · ${result.country_count} negara`;
             details.append(summary);
 
             if (result.sample?.length) {

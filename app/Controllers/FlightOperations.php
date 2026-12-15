@@ -100,6 +100,7 @@ class FlightOperations extends BaseController
         return $this->response->setJSON([
             'success'          => true,
             'provider'         => 'OpenSky Network',
+            'authentication'   => $result['authentication'],
             'upstream_status'  => $result['upstream_status'],
             'elapsed_ms'       => $elapsedMs,
             'aircraft_count'   => count($result['aircraft']),
@@ -226,19 +227,47 @@ class FlightOperations extends BaseController
     }
 
     /**
-     * @return array{success: bool, aircraft: list<array<string, mixed>>, diagnostics: list<array<string, int|string>>, upstream_status?: int}
+     * @return array{success: bool, aircraft: list<array<string, mixed>>, diagnostics: list<array<string, int|string>>, upstream_status?: int, authentication?: string}
      */
     private function fetchOpenSkyAircraft(): array
     {
+        $clientId = trim((string) env('OPENSKY_CLIENT_ID', ''));
+        $clientSecret = trim((string) env('OPENSKY_CLIENT_SECRET', ''));
+
+        if (($clientId === '') !== ($clientSecret === '')) {
+            return [
+                'success'     => false,
+                'aircraft'    => [],
+                'diagnostics' => [[
+                    'stage' => 'oauth_configuration',
+                    'code'  => 'oauth_credentials_incomplete',
+                ]],
+            ];
+        }
+
+        $stage = $clientId !== '' && $clientSecret !== '' ? 'oauth_token' : 'state_vectors';
+        $sensitiveValues = [$clientId, $clientSecret];
+
         try {
+            $headers = [
+                'Accept'     => 'application/json',
+                'User-Agent' => 'GSGFlightDesk/1.0',
+            ];
+            $authentication = 'anonymous';
+
+            if ($clientId !== '' && $clientSecret !== '') {
+                $token = $this->getOpenSkyAccessToken($clientId, $clientSecret);
+                $sensitiveValues[] = $token;
+                $headers['Authorization'] = 'Bearer ' . $token;
+                $authentication = 'OAuth2 client credentials';
+            }
+            $stage = 'state_vectors';
+
             $client = service('curlrequest', [
-                'connect_timeout' => 4,
+                'connect_timeout' => 5,
                 'timeout'         => 10,
                 'force_ip_resolve' => 'v4',
-                'headers'         => [
-                    'Accept'     => 'application/json',
-                    'User-Agent' => 'GSGFlightDesk/1.0',
-                ],
+                'headers'         => $headers,
             ]);
             $response = $client->get('https://opensky-network.org/api/states/all', [
                 'query' => [
@@ -268,14 +297,76 @@ class FlightOperations extends BaseController
                 'success'        => true,
                 'aircraft'       => $this->normalizeOpenSkyAircraft($payload),
                 'diagnostics'    => [],
+                'authentication' => $authentication,
                 'upstream_status' => $upstreamStatus,
             ];
         } catch (\Throwable $e) {
+            $diagnostic = $this->diagnoseLiveSourceFailure(
+                $e,
+                $sensitiveValues
+            );
+            $diagnostic['stage'] = $stage;
+
             return [
                 'success'     => false,
                 'aircraft'    => [],
-                'diagnostics' => [$this->diagnoseLiveSourceFailure($e)],
+                'diagnostics' => [$diagnostic],
             ];
+        }
+    }
+
+    private function getOpenSkyAccessToken(string $clientId, string $clientSecret): string
+    {
+        $cache = service('cache');
+        $cacheKey = 'gsg_opensky_oauth_' . hash('sha256', $clientId);
+        $cachedToken = $cache->get($cacheKey);
+
+        if (is_string($cachedToken) && $cachedToken !== '') {
+            return $cachedToken;
+        }
+
+        try {
+            $client = service('curlrequest', [
+                'connect_timeout' => 5,
+                'timeout'         => 10,
+                'force_ip_resolve' => 'v4',
+                'headers'         => [
+                    'Accept'     => 'application/json',
+                    'User-Agent' => 'GSGFlightDesk/1.0',
+                ],
+                'http_errors' => false,
+            ]);
+            $response = $client->post(
+                'https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token',
+                [
+                    'form_params' => [
+                        'grant_type'    => 'client_credentials',
+                        'client_id'     => $clientId,
+                        'client_secret' => $clientSecret,
+                    ],
+                ]
+            );
+            $status = $response->getStatusCode();
+            if ($status !== 200) {
+                throw new \RuntimeException('OpenSky OAuth HTTP ' . $status);
+            }
+
+            $payload = json_decode($response->getBody(), true, 512, JSON_THROW_ON_ERROR);
+            if (! is_array($payload) || ! is_string($payload['access_token'] ?? null) || $payload['access_token'] === '') {
+                throw new \UnexpectedValueException('OpenSky OAuth returned an invalid token response.');
+            }
+
+            $expiresIn = is_numeric($payload['expires_in'] ?? null)
+                ? (int) $payload['expires_in']
+                : 1800;
+            $cacheTtl = min($expiresIn - 60, 1740);
+            if ($cacheTtl > 0) {
+                $cache->save($cacheKey, $payload['access_token'], $cacheTtl);
+            }
+
+            return $payload['access_token'];
+        } catch (\Throwable $e) {
+            throw new \RuntimeException('OpenSky OAuth token request failed.', 0, $e);
         }
     }
 
@@ -407,12 +498,25 @@ class FlightOperations extends BaseController
     /**
      * @return array{code: string, curl_code?: int, upstream_status?: int}
      */
-    private function diagnoseLiveSourceFailure(\Throwable $exception): array
+    private function diagnoseLiveSourceFailure(\Throwable $exception, array $sensitiveValues = []): array
     {
-        $message = $exception->getMessage();
-        $curlCode = preg_match('/^\s*(\d+)\s*:/', $message, $curlMatch) === 1
-            ? (int) $curlMatch[1]
-            : null;
+        $messages = [];
+        for ($current = $exception; $current !== null; $current = $current->getPrevious()) {
+            $messages[] = $current->getMessage();
+        }
+        $message = implode(' ', $messages);
+        foreach ($sensitiveValues as $sensitiveValue) {
+            if (is_string($sensitiveValue) && $sensitiveValue !== '') {
+                $message = str_replace($sensitiveValue, '[redacted]', $message);
+            }
+        }
+        $curlCode = null;
+        foreach ($messages as $exceptionMessage) {
+            if (preg_match('/^\s*(\d+)\s*:/', $exceptionMessage, $curlMatch) === 1) {
+                $curlCode = (int) $curlMatch[1];
+                break;
+            }
+        }
         $upstreamStatus = preg_match('/(?:returned error:\s*|status code\s+|HTTP\s+)([45]\d{2})\b/i', $message, $statusMatch) === 1
             ? (int) $statusMatch[1]
             : null;
