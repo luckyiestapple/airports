@@ -16,7 +16,6 @@ PILOTS_API_URL=https://pilots-domain.up.railway.app
 PILOTS_API_TOKEN=<pilot API bearer>
 WISATA_API_URL=https://wisata-domain.up.railway.app
 WISATA_API_KEY=<wisata API key>
-ADSB_LOL_API_KEY=<ADSB.lol API key with sufficient daily quota>
 APPS_PILOTS_URL=https://pilots-domain.up.railway.app/
 APPS_WISATA_URL=https://wisata-domain.up.railway.app/
 ```
@@ -44,21 +43,18 @@ cache ke penyimpanan bersama seperti database atau Redis.
 
 ## Feed pesawat live
 
-Endpoint live mencoba ADSB.lol lebih dahulu dengan grid 34 permintaan titik
-yang tumpang tindih untuk mencakup wilayah Indonesia (lintang -11 sampai 6.5,
-bujur 95 sampai 141), lalu memakai OpenSky Network sebagai cadangan. ADSB.lol
-membatasi setiap permintaan titik hingga 250 NM; grid memperluas cakupan
-keseluruhan, bukan radius satu permintaan. Hasil sukses disimpan selama 15
-menit. Cakupan receiver komunitas tidak menjamin semua pesawat terdeteksi.
+Endpoint live mencoba ADSB.lol tanpa API key di empat titik pantau (maksimal
+250 NM per titik), lalu OpenSky Network sebagai cadangan. Hasil sukses
+disimpan selama 15 menit. ADSB.lol menyatakan kuota anonim 500 request per
+24 jam per IP; empat titik setiap 15 menit dapat menggunakan hingga 384
+request/hari per replica saat cache selalu kedaluwarsa. Beberapa replica atau
+request ulang setelah kegagalan dapat meningkatkan pemakaian. Posisi dari
+ADSB.lol menggunakan data ODbL 1.0.
 
-Set `ADSB_LOL_API_KEY` di Railway sebelum mengaktifkan cakupan penuh. Tanpa key,
-endpoint tidak menjalankan grid dan tidak menghabiskan kuota anonim, lalu
-mencoba OpenSky. Dokumentasi ADSB.lol menyebut kuota tanpa key 500 request per
-24 jam, adhoc 1.000/hari, dan feeder 7.200/hari. Grid memerlukan hingga 34
-request setiap cache miss, atau sekitar 3.264 request/hari jika cache selalu
-kedaluwarsa setiap 15 menit; gunakan key dengan kuota setidaknya sebesar itu.
-Cache lokal multi-replica dapat meningkatkan penggunaan. Simpan key hanya
-sebagai environment secret, jangan di source code, dan ikuti ketentuan
-atribusi ADSB.lol/ODbL 1.0. Bila provider tidak terjangkau, endpoint mencoba
-OpenSky; bila keduanya gagal, endpoint mengembalikan HTTP 502 dengan kode
-diagnosis aman. Detail exception mentah hanya dicatat di log server.
+Halaman operator `/opensky-test` menguji satu koneksi server ke OpenSky per
+klik, melewati cache, dan menampilkan status HTTP, waktu, jumlah posisi, serta
+negara yang diterima. Tes ini tidak mengubah data armada. Jika gagal, kode
+diagnosis aman tampil di browser dan detail teknis dicatat pada Railway
+application logs. Kegagalan dari jaringan Railway sementara OpenSky berhasil
+dari komputer lokal menunjukkan perbedaan akses keluar jaringan/container,
+bukan CORS browser.

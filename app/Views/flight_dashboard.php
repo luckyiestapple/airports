@@ -178,6 +178,7 @@
         <span><span class="brand-name">GSG / FLIGHT DESK</span><span class="brand-subtitle">Armada & jadwal</span></span>
     </a>
     <nav class="top-actions" aria-label="Navigasi sistem">
+        <a href="<?= esc(site_url('opensky-test'), 'attr') ?>">Uji koneksi OpenSky</a>
         <a href="<?= esc($pilotsAppUrl, 'attr') ?>" target="_blank" rel="noopener noreferrer">Pilot Registry ↗</a>
         <a href="<?= esc($wisataAppUrl, 'attr') ?>" target="_blank" rel="noopener noreferrer">Wisata ↗</a>
         <form class="logout-form" method="post" action="<?= esc(site_url('logout'), 'attr') ?>">
@@ -223,7 +224,7 @@
             <button class="action-button primary" id="load-live" type="button">Cari pesawat live</button>
         </div>
         <div class="live-panel" id="live-panel" hidden>
-            <div class="live-panel-head"><div><h3>Lalu lintas udara Indonesia</h3><p>Cakupan grid seluruh wilayah · cache 15 menit.</p></div></div>
+            <div class="live-panel-head"><div><h3>Lalu lintas udara Indonesia</h3><p>Empat area pantau · cache 15 menit.</p></div></div>
             <p id="live-status" aria-live="polite"></p>
             <div id="live-results" class="live-grid"></div>
         </div>

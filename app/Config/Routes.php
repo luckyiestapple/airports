@@ -16,6 +16,8 @@ $routes->get('api/network/overview', 'NetworkIntegration::overview', ['filter' =
 $routes->get('login', 'Auth::index');
 $routes->post('login', 'Auth::login');
 $routes->post('logout', 'Auth::logout', ['filter' => 'operatorAuth']);
+$routes->get('opensky-test', 'FlightOperations::openSkyTestPage', ['filter' => 'operatorAuth']);
+$routes->get('opensky-test/run', 'FlightOperations::runOpenSkyTest', ['filter' => 'operatorAuth']);
 $routes->get('/', 'Home::index', ['filter' => 'operatorAuth']);
 
 $routes->get('flight-source/live', 'FlightOperations::liveAircraft', ['filter' => 'operatorAuth']);

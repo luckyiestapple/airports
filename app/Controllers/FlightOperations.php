@@ -10,7 +10,7 @@ class FlightOperations extends BaseController
     public function liveAircraft()
     {
         $cache = service('cache');
-        $cacheKey = 'gsg_live_aircraft_v4';
+        $cacheKey = 'gsg_live_aircraft_v5';
         $cached = $cache->get($cacheKey);
 
         if (
@@ -36,34 +36,15 @@ class FlightOperations extends BaseController
 
         $sourceErrors['ADSB.lol'] = $adsbResult['diagnostics'];
 
-        try {
-            $client = service('curlrequest', [
-                'connect_timeout' => 3,
-                'timeout'         => 4,
-                'force_ip_resolve' => 'v4',
-                'headers'         => [
-                    'Accept'     => 'application/json',
-                    'User-Agent' => 'GSGFlightDesk/1.0',
-                ],
-            ]);
-            $response = $client->get('https://opensky-network.org/api/states/all', [
-                'query' => [
-                    'lamin' => -11,
-                    'lomin' => 95,
-                    'lamax' => 6.5,
-                    'lomax' => 141,
-                    'extended' => 1,
-                ],
-            ]);
-            $payload = json_decode($response->getBody(), true, 512, JSON_THROW_ON_ERROR);
-            $aircraft = $this->normalizeOpenSkyAircraft($payload);
+        $openSkyResult = $this->fetchOpenSkyAircraft();
+        if ($openSkyResult['success']) {
+            $aircraft = $openSkyResult['aircraft'];
             $result = ['data' => $aircraft, 'source' => 'OpenSky Network'];
             $cache->save($cacheKey, $result, 900);
 
             return $this->response->setJSON($result);
-        } catch (\Throwable $e) {
-            $sourceErrors['OpenSky Network'] = $this->diagnoseLiveSourceFailure($e);
         }
+        $sourceErrors['OpenSky Network'] = $openSkyResult['diagnostics'];
 
         $diagnostic = [
             'code'      => 'all_sources_unavailable',
@@ -81,36 +62,64 @@ class FlightOperations extends BaseController
             ]);
     }
 
+    public function openSkyTestPage(): string
+    {
+        return view('opensky_test', [
+            'testUrl' => site_url('opensky-test/run'),
+        ]);
+    }
+
+    public function runOpenSkyTest()
+    {
+        $startedAt = microtime(true);
+        $result = $this->fetchOpenSkyAircraft();
+        $elapsedMs = (int) round((microtime(true) - $startedAt) * 1000);
+
+        if (! $result['success']) {
+            return $this->response
+                ->setStatusCode(502)
+                ->setJSON([
+                    'success'      => false,
+                    'provider'     => 'OpenSky Network',
+                    'elapsed_ms'   => $elapsedMs,
+                    'diagnostics'  => $result['diagnostics'],
+                ]);
+        }
+
+        $countries = array_values(array_unique(array_filter(array_column(
+            $result['aircraft'],
+            'origin_country'
+        ))));
+
+        return $this->response->setJSON([
+            'success'          => true,
+            'provider'         => 'OpenSky Network',
+            'upstream_status'  => $result['upstream_status'],
+            'elapsed_ms'       => $elapsedMs,
+            'aircraft_count'   => count($result['aircraft']),
+            'country_count'    => count($countries),
+            'sample'           => array_slice(array_map(
+                static fn (array $aircraft): array => [
+                    'icao24'         => $aircraft['icao24'],
+                    'callsign'       => $aircraft['callsign'],
+                    'origin_country' => $aircraft['origin_country'],
+                ],
+                $result['aircraft']
+            ), 0, 5),
+        ]);
+    }
+
     /**
-     * @return array{success: bool, aircraft: list<array<string, mixed>>, diagnostics: list<array<string, int|string>>}
+     * @return array{success: bool, aircraft: list<array<string, mixed>>, diagnostics: list<array<string, int|string>>, upstream_status?: int}
      */
     private function fetchAdsbLolAircraft(): array
     {
-        $apiKey = trim((string) env('ADSB_LOL_API_KEY', ''));
-        if ($apiKey === '') {
-            return [
-                'success'     => false,
-                'aircraft'    => [],
-                'diagnostics' => [['code' => 'api_key_required_for_full_coverage']],
-            ];
-        }
-        if (preg_match('/[\r\n\x00]/', $apiKey) === 1) {
-            return [
-                'success'     => false,
-                'aircraft'    => [],
-                'diagnostics' => [['code' => 'api_key_invalid_format']],
-            ];
-        }
-
-        $regions = [];
-        for ($row = 0, $latitude = -10.5; $latitude <= 6.0; $row++, $latitude += 5.5) {
-            $longitude = $row % 2 === 0 ? 93.0 : 96.0;
-            $longitudeLimit = $row % 2 === 0 ? 141.0 : 138.0;
-
-            for (; $longitude <= $longitudeLimit; $longitude += 6.0) {
-                $regions[] = ['latitude' => $latitude, 'longitude' => $longitude];
-            }
-        }
+        $regions = [
+            ['latitude' => 3.6, 'longitude' => 98.7],
+            ['latitude' => -6.2, 'longitude' => 106.8],
+            ['latitude' => -5.1, 'longitude' => 119.4],
+            ['latitude' => -2.5, 'longitude' => 140.7],
+        ];
 
         $multiHandle = curl_multi_init();
         $aircraft = [];
@@ -137,7 +146,6 @@ class FlightOperations extends BaseController
                     CURLOPT_HTTPHEADER     => [
                         'Accept: application/json',
                         'User-Agent: GSGFlightDesk/1.0',
-                        'x-api-key: ' . $apiKey,
                     ],
                 ]);
                 curl_multi_add_handle($multiHandle, $handle);
@@ -209,6 +217,56 @@ class FlightOperations extends BaseController
             'aircraft'    => array_values($aircraft),
             'diagnostics' => $diagnostics,
         ];
+    }
+
+    /**
+     * @return array{success: bool, aircraft: list<array<string, mixed>>, diagnostics: list<array<string, int|string>>, upstream_status?: int}
+     */
+    private function fetchOpenSkyAircraft(): array
+    {
+        try {
+            $client = service('curlrequest', [
+                'connect_timeout' => 4,
+                'timeout'         => 10,
+                'force_ip_resolve' => 'v4',
+                'headers'         => [
+                    'Accept'     => 'application/json',
+                    'User-Agent' => 'GSGFlightDesk/1.0',
+                ],
+            ]);
+            $response = $client->get('https://opensky-network.org/api/states/all', [
+                'query' => [
+                    'lamin'   => -11,
+                    'lomin'   => 95,
+                    'lamax'   => 6.5,
+                    'lomax'   => 141,
+                    'extended' => 1,
+                ],
+                'http_errors' => false,
+            ]);
+            $upstreamStatus = $response->getStatusCode();
+            if ($upstreamStatus !== 200) {
+                throw new \RuntimeException('Upstream HTTP ' . $upstreamStatus);
+            }
+
+            $payload = json_decode($response->getBody(), true, 512, JSON_THROW_ON_ERROR);
+            if (! is_array($payload) || (! is_array($payload['states'] ?? null) && ($payload['states'] ?? null) !== null)) {
+                throw new \UnexpectedValueException('OpenSky returned an invalid aircraft response.');
+            }
+
+            return [
+                'success'        => true,
+                'aircraft'       => $this->normalizeOpenSkyAircraft($payload),
+                'diagnostics'    => [],
+                'upstream_status' => $upstreamStatus,
+            ];
+        } catch (\Throwable $e) {
+            return [
+                'success'     => false,
+                'aircraft'    => [],
+                'diagnostics' => [$this->diagnoseLiveSourceFailure($e)],
+            ];
+        }
     }
 
     private function normalizeAdsbLolAircraft(array $record): ?array
