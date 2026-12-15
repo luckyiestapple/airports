@@ -16,6 +16,7 @@ PILOTS_API_URL=https://pilots-domain.up.railway.app
 PILOTS_API_TOKEN=<pilot API bearer>
 WISATA_API_URL=https://wisata-domain.up.railway.app
 WISATA_API_KEY=<wisata API key>
+ADSB_LOL_API_KEY=<ADSB.lol API key with sufficient daily quota>
 APPS_PILOTS_URL=https://pilots-domain.up.railway.app/
 APPS_WISATA_URL=https://wisata-domain.up.railway.app/
 ```
@@ -43,19 +44,21 @@ cache ke penyimpanan bersama seperti database atau Redis.
 
 ## Feed pesawat live
 
-Endpoint live mencoba ADSB.lol lebih dahulu untuk delapan titik pantau Indonesia
-(radius maksimal 250 NM per titik), lalu memakai OpenSky Network sebagai
-cadangan. Hasil sukses disimpan di cache selama 15 menit. Cakupan titik pantau
-ini tidak mencakup seluruh wilayah Indonesia dan hasil kosong tidak selalu
-berarti tidak ada pesawat di wilayah yang lebih luas.
+Endpoint live mencoba ADSB.lol lebih dahulu dengan grid 34 permintaan titik
+yang tumpang tindih untuk mencakup wilayah Indonesia (lintang -11 sampai 6.5,
+bujur 95 sampai 141), lalu memakai OpenSky Network sebagai cadangan. ADSB.lol
+membatasi setiap permintaan titik hingga 250 NM; grid memperluas cakupan
+keseluruhan, bukan radius satu permintaan. Hasil sukses disimpan selama 15
+menit. Cakupan receiver komunitas tidak menjamin semua pesawat terdeteksi.
 
-ADSB.lol menyediakan API publik tanpa API key dengan batas penggunaan
-dinamis yang bergantung pada beban layanan. Dengan satu replica dan cache
-yang berfungsi, delapan titik pantau setiap 15 menit berarti sekitar 768
-request per hari saat cache selalu kedaluwarsa; cache hit tidak menambah
-request upstream, tetapi kegagalan yang dicoba ulang dapat menambahnya.
-Beberapa replica dengan cache lokal masing-masing meningkatkan jumlah request.
-Ikuti ketentuan penggunaan dan atribusi ADSB.lol/ODbL 1.0. Jika provider tidak
-terjangkau, API mencoba OpenSky; bila keduanya gagal, endpoint mengembalikan
-HTTP 502 dengan kode diagnosis aman di respons JSON dan log server. Detail
-exception mentah hanya dicatat di log server, bukan dikirim ke browser.
+Set `ADSB_LOL_API_KEY` di Railway sebelum mengaktifkan cakupan penuh. Tanpa key,
+endpoint tidak menjalankan grid dan tidak menghabiskan kuota anonim, lalu
+mencoba OpenSky. Dokumentasi ADSB.lol menyebut kuota tanpa key 500 request per
+24 jam, adhoc 1.000/hari, dan feeder 7.200/hari. Grid memerlukan hingga 34
+request setiap cache miss, atau sekitar 3.264 request/hari jika cache selalu
+kedaluwarsa setiap 15 menit; gunakan key dengan kuota setidaknya sebesar itu.
+Cache lokal multi-replica dapat meningkatkan penggunaan. Simpan key hanya
+sebagai environment secret, jangan di source code, dan ikuti ketentuan
+atribusi ADSB.lol/ODbL 1.0. Bila provider tidak terjangkau, endpoint mencoba
+OpenSky; bila keduanya gagal, endpoint mengembalikan HTTP 502 dengan kode
+diagnosis aman. Detail exception mentah hanya dicatat di log server.

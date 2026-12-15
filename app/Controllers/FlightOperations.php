@@ -86,16 +86,31 @@ class FlightOperations extends BaseController
      */
     private function fetchAdsbLolAircraft(): array
     {
-        $regions = [
-            ['latitude' => 3.6, 'longitude' => 98.7],
-            ['latitude' => -2.99, 'longitude' => 104.76],
-            ['latitude' => -6.2, 'longitude' => 106.8],
-            ['latitude' => -7.25, 'longitude' => 112.75],
-            ['latitude' => -1.27, 'longitude' => 116.83],
-            ['latitude' => -5.1, 'longitude' => 119.4],
-            ['latitude' => 1.47, 'longitude' => 124.84],
-            ['latitude' => -2.5, 'longitude' => 140.7],
-        ];
+        $apiKey = trim((string) env('ADSB_LOL_API_KEY', ''));
+        if ($apiKey === '') {
+            return [
+                'success'     => false,
+                'aircraft'    => [],
+                'diagnostics' => [['code' => 'api_key_required_for_full_coverage']],
+            ];
+        }
+        if (preg_match('/[\r\n\x00]/', $apiKey) === 1) {
+            return [
+                'success'     => false,
+                'aircraft'    => [],
+                'diagnostics' => [['code' => 'api_key_invalid_format']],
+            ];
+        }
+
+        $regions = [];
+        for ($row = 0, $latitude = -10.5; $latitude <= 6.0; $row++, $latitude += 5.5) {
+            $longitude = $row % 2 === 0 ? 93.0 : 96.0;
+            $longitudeLimit = $row % 2 === 0 ? 141.0 : 138.0;
+
+            for (; $longitude <= $longitudeLimit; $longitude += 6.0) {
+                $regions[] = ['latitude' => $latitude, 'longitude' => $longitude];
+            }
+        }
 
         $multiHandle = curl_multi_init();
         $aircraft = [];
@@ -122,6 +137,7 @@ class FlightOperations extends BaseController
                     CURLOPT_HTTPHEADER     => [
                         'Accept: application/json',
                         'User-Agent: GSGFlightDesk/1.0',
+                        'x-api-key: ' . $apiKey,
                     ],
                 ]);
                 curl_multi_add_handle($multiHandle, $handle);
@@ -164,7 +180,13 @@ class FlightOperations extends BaseController
                         }
 
                         $normalized = $this->normalizeAdsbLolAircraft($record);
-                        if ($normalized !== null) {
+                        if (
+                            $normalized !== null
+                            && $normalized['latitude'] >= -11
+                            && $normalized['latitude'] <= 6.5
+                            && $normalized['longitude'] >= 95
+                            && $normalized['longitude'] <= 141
+                        ) {
                             $aircraft[$normalized['icao24']] ??= $normalized;
                         }
                     }
