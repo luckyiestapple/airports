@@ -86,7 +86,8 @@ class Home extends BaseController
                 $payload = json_decode($response->getBody(), true);
                 $overview['places'] = is_array($payload['data'] ?? null) ? count($payload['data']) : (is_numeric($payload['total'] ?? null) ? (int) $payload['total'] : null);
                 $overview['placeStatus'] = $response->getStatusCode() === 200 ? 'Terhubung' : 'Tidak tersedia';
-            } catch (\Throwable) {
+            } catch (\Throwable $e) {
+                error_log('Wisata API request failed: ' . $e->getMessage());
                 $overview['placeStatus'] = 'Tidak dapat dijangkau';
             }
         }
