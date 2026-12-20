@@ -61,7 +61,7 @@ class Home extends BaseController
 
         if (strlen(trim($pilotToken)) >= 32) {
             try {
-                $response = service('curlrequest', [
+                $response = single_service('curlrequest', [
                     'connect_timeout' => 4,
                     'timeout' => 8,
                     'headers' => ['Accept' => 'application/json', 'Authorization' => 'Bearer ' . trim($pilotToken), 'User-Agent' => 'GSGCrossAppOverview/1.0'],
@@ -77,7 +77,7 @@ class Home extends BaseController
 
         if (strlen(trim($wisataKey)) >= 32) {
             try {
-                $response = service('curlrequest', [
+                $response = single_service('curlrequest', [
                     'connect_timeout' => 4,
                     'timeout' => 8,
                     'headers' => ['Accept' => 'application/json', 'X-API-Key' => trim($wisataKey), 'User-Agent' => 'GSGCrossAppOverview/1.0'],
